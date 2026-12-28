@@ -19,12 +19,19 @@ class AuthCallbackParserTest {
 
     @Test
     fun parsesCustomSchemeFragmentSessionTokens() {
-        val parsed = AuthCallbackParser.parse(
+        val undaParsed = AuthCallbackParser.parse(
+            "unda://login-callback#access_token=abc&refresh_token=def",
+        )
+        assertEquals(
+            ParsedAuthInput.SessionTokens(accessToken = "abc", refreshToken = "def"),
+            undaParsed,
+        )
+        val legacyParsed = AuthCallbackParser.parse(
             "undertone://login-callback#access_token=abc&refresh_token=def",
         )
         assertEquals(
             ParsedAuthInput.SessionTokens(accessToken = "abc", refreshToken = "def"),
-            parsed,
+            legacyParsed,
         )
     }
 

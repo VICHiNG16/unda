@@ -46,7 +46,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     if (req.method !== "POST") {
-      return jsonResponse({ error: "method_not_allowed", message: "Folosește POST." }, 405);
+      return jsonResponse({ error: "method_not_allowed", message: "Use POST." }, 405);
     }
 
     const body = (await req.json().catch(() => ({}))) as RegisterBody;
@@ -57,14 +57,14 @@ Deno.serve(async (req: Request) => {
 
     if (!EMAIL_REGEX.test(normalizedEmail) || normalizedEmail.length > 254) {
       return jsonResponse(
-        { error: "invalid_email", message: "Introdu o adresă de email validă." },
+        { error: "invalid_email", message: "Enter a valid email address." },
         400,
       );
     }
 
     if (password.length < 6 || password.length > 128) {
       return jsonResponse(
-        { error: "invalid_password", message: "Parola trebuie să aibă cel puțin 6 caractere." },
+        { error: "invalid_password", message: "Password must be at least 6 characters." },
         400,
       );
     }
@@ -73,7 +73,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse(
         {
           error: "invalid_username",
-          message: "Username-ul poate conține doar litere, cifre, punct sau underscore (3–24 caractere).",
+          message: "Username can only contain letters, numbers, dots, or underscores (3-24 characters).",
         },
         400,
       );
@@ -93,7 +93,7 @@ Deno.serve(async (req: Request) => {
         .maybeSingle();
       if (existingProfile) {
         return jsonResponse(
-          { error: "username_taken", message: "Acest username este deja folosit. Alege altul." },
+          { error: "username_taken", message: "That username is already taken. Choose another." },
           409,
         );
       }
@@ -117,7 +117,7 @@ Deno.serve(async (req: Request) => {
         return jsonResponse(
           {
             error: "email_exists",
-            message: "Există deja un cont cu acest email. Comută pe «Conectare».",
+            message: "An account with this email already exists. Switch to Sign in.",
           },
           409,
         );
@@ -125,7 +125,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse(
         {
           error: "signup_failed",
-          message: createErr?.message ?? "Nu s-a putut crea contul.",
+          message: createErr?.message ?? "Could not create account.",
         },
         400,
       );
@@ -141,7 +141,7 @@ Deno.serve(async (req: Request) => {
       if (profErr) {
         await admin.auth.admin.deleteUser(created.user.id);
         return jsonResponse(
-          { error: "username_taken", message: "Acest username este deja folosit. Alege altul." },
+          { error: "username_taken", message: "That username is already taken. Choose another." },
           409,
         );
       }

@@ -11,7 +11,7 @@ class PackageClassifierTest {
         assertEquals(PackageVerdict.ALLOWED, c.classifyPackage("com.spotify.music"))
         assertEquals(PackageVerdict.ALLOWED, c.classifyPackage("com.google.android.apps.youtube.music"))
         assertEquals(PackageVerdict.EXCLUDED, c.classifyPackage("com.google.android.youtube"))
-        assertEquals(PackageVerdict.EXCLUDED, c.classifyPackage("app.undertone"))
+        assertEquals(PackageVerdict.EXCLUDED, c.classifyPackage("app.unda"))
         assertEquals(PackageVerdict.UNKNOWN_PROMPT_NEEDED, c.classifyPackage("com.example.mysteryplayer"))
 
         c.updateConfig(c.getConfig().copy(youtubeOptIn = true))

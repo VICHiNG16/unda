@@ -1,7 +1,7 @@
 {
   "name": "02_spotify_rapid_skips",
   "description": "R1: Rapidly skipping through 5 tracks under 2s emits only the final settled track.",
-  "ownPackageName": "app.undertone",
+  "ownPackageName": "app.unda",
   "youtubeOptIn": false,
   "steps": [
     { "atElapsedMs": 0, "sessions": [{ "pkg": "com.spotify.music", "sessionTag": "s1", "title": "Skip 1", "artist": "Artist A", "durationMs": 180000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }] },

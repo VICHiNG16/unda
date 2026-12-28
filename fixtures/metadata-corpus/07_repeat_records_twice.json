@@ -1,7 +1,7 @@
 {
   "name": "07_repeat_records_twice",
   "description": "R4: Rewinding to <5s after crossing the listen threshold starts a new cycle and records a second listen.",
-  "ownPackageName": "app.undertone",
+  "ownPackageName": "app.unda",
   "youtubeOptIn": false,
   "steps": [
     { "atElapsedMs": 0, "sessions": [{ "pkg": "deezer.android.app", "sessionTag": "dz1", "title": "One More Time", "artist": "Daft Punk", "durationMs": 120000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }] },

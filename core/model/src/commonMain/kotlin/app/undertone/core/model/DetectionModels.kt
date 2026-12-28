@@ -118,7 +118,7 @@ data class ExpectedListen(
 data class CorpusFixture(
     val name: String,
     val description: String = "",
-    val ownPackageName: String = "app.undertone",
+    val ownPackageName: String = "app.unda",
     val youtubeOptIn: Boolean = false,
     val steps: List<CorpusStep>,
     val expectedNowPlaying: List<ExpectedNowPlaying> = emptyList(),

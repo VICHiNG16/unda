@@ -1,19 +1,20 @@
-# Instalare Undertone pe Android
+# Installing Unda on Android
 
-## Varianta recomandată: Obtainium (fără „Restricted settings”)
+Package ID: `app.unda`
 
-Pe Android 13+, APK-urile instalate direct din browser declanșează blocarea **Setări restricționate** pentru permisiunea de acces la notificări.
+## Recommended: Obtainium
 
-Instalând prin **Obtainium** (sau IzzyOnDroid), Android folosește instalarea *session-based*, deci **permisiunea funcționează imediat** și primești actualizări automate din GitHub Releases:
+APKs installed directly from a browser on Android 13 or newer trigger the restricted settings block for notification access. Installing through Obtainium uses session-based installs, so permission works right away and updates come straight from GitHub Releases.
 
-1. Instalează [Obtainium](https://github.com/ImranR98/Obtainium).
-2. Adaugă URL-ul repository-ului GitHub Undertone.
-3. Instalează ultima versiune `foss`.
+1. Install Obtainium from https://github.com/ImranR98/Obtainium.
+2. Add `https://github.com/VICHiNG16/unda`.
+3. Install the latest `foss` release.
 
-## Varianta manuală (APK din browser)
+## Manual APK install
 
-Dacă instalezi APK-ul direct din browser pe Android 13+:
-1. Încearcă să activezi **Undertone** în *Setări → Acces la notificări*.
-2. Când apare mesajul *„Setare restricționată”*, apasă OK.
-3. Mergi în *Setări → Aplicații → Undertone → meniul ⋮ (dreapta sus) → „Permite setări restricționate”*.
-4. Revino la *Acces la notificări* și activează comutatorul.
+If you sideload the APK from a browser on Android 13 or newer:
+
+1. Try enabling Unda under Settings > Notification access.
+2. Dismiss the restricted setting message.
+3. Open Settings > Apps > Unda, tap the three-dot menu, and choose Allow restricted settings.
+4. Go back to Notification access and turn Unda on.

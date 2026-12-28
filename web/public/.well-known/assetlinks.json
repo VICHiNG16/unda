@@ -1,0 +1,12 @@
+﻿[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.unda",
+      "sha256_cert_fingerprints": [
+        "08:B5:E9:6C:0F:3F:BD:5D:0B:40:08:25:D0:4B:A9:7D:C2:8C:79:E9:15:54:32:B0:FD:E9:0A:A5:28:C4:7F:05"
+      ]
+    }
+  }
+]

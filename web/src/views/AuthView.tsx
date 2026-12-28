@@ -108,7 +108,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onEnterDemo, onAuthenticated
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: window.location.origin },
+        options: { redirectTo: `${window.location.origin}${window.location.pathname.replace(/\/index\.html$/i, '')}` },
       });
       if (error) throw error;
     } catch (err) {
@@ -123,7 +123,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onEnterDemo, onAuthenticated
         <div className="brand-mark">
           <BrandLogo size={38} />
           <div className="col" style={{ gap: 2 }}>
-            <span className="brand-wordmark">Undertone</span>
+            <span className="brand-wordmark">Unda</span>
             <span className="mono-label tertiary">MUSIC PRESENCE · WEB</span>
           </div>
         </div>
@@ -293,8 +293,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ onEnterDemo, onAuthenticated
 
         <button
           type="button"
-          className="btn btn-ghost btn-full"
-          style={{ borderColor: 'var(--hairline)', color: 'var(--text-muted)' }}
+          className="btn btn-secondary btn-full"
+          style={{ color: 'var(--text-muted)' }}
           disabled={busy || !googleEnabled}
           onClick={handleGoogle}
           title={googleEnabled ? 'Sign in with Google' : 'Google Sign-In coming soon'}
@@ -304,8 +304,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onEnterDemo, onAuthenticated
               width: 17,
               height: 17,
               borderRadius: 4,
-              border: '1px solid var(--hairline-strong)',
-              background: 'var(--surface-high)',
+              background: 'var(--surface-highest)',
               color: 'var(--text)',
               fontSize: 10,
               fontFamily: 'var(--font-mono)',

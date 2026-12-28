@@ -4,7 +4,6 @@ import android.content.Intent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +36,6 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -78,7 +76,6 @@ import app.undertone.core.ui.UndertoneBg
 import app.undertone.core.ui.UndertoneError
 import app.undertone.core.ui.UndertoneErrorMuted
 import app.undertone.core.ui.UndertoneHairline
-import app.undertone.core.ui.UndertoneHairlineStrong
 import app.undertone.core.ui.UndertoneHeader
 import app.undertone.core.ui.UndertoneLabelStyle
 import app.undertone.core.ui.UndertoneModal
@@ -294,7 +291,6 @@ fun FriendsScreen(
                             .heightIn(min = 36.dp)
                             .clip(CircleShape)
                             .background(UndertoneAccentMuted)
-                            .border(1.dp, UndertonePrimary.copy(alpha = 0.35f), CircleShape)
                             .clickable { openInviteModal(InviteModalTab.SEND) }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
@@ -424,7 +420,7 @@ fun FriendsScreen(
                                             alreadyFriend = alreadyFriend,
                                             hasIncoming = hasIncoming,
                                             hasOutgoing = hasOutgoing,
-                                            showDivider = index < searchResults.lastIndex,
+                                            showDivider = false,
                                             onOpenProfile = { onOpenProfile(user.userId) },
                                             onAddFriend = {
                                                 scope.launch {
@@ -457,7 +453,7 @@ fun FriendsScreen(
                             incomingRequests.forEachIndexed { index, req ->
                                 IncomingRequestRow(
                                     request = req,
-                                    showDivider = index < incomingRequests.lastIndex,
+                                    showDivider = false,
                                     onOpenProfile = { onOpenProfile(req.userId) },
                                     onAccept = {
                                         scope.launch {
@@ -500,7 +496,7 @@ fun FriendsScreen(
                             outgoingRequests.forEachIndexed { index, req ->
                                 OutgoingRequestRow(
                                     request = req,
-                                    showDivider = index < outgoingRequests.lastIndex,
+                                    showDivider = false,
                                     onOpenProfile = { onOpenProfile(req.userId) },
                                     onCancel = {
                                         scope.launch {
@@ -584,7 +580,6 @@ fun FriendsScreen(
                                             .heightIn(min = 42.dp)
                                             .clip(CircleShape)
                                             .background(UndertoneSurfaceHigh)
-                                            .border(1.dp, UndertoneHairlineStrong, CircleShape)
                                             .clickable { openInviteModal(InviteModalTab.REDEEM) }
                                             .padding(horizontal = 16.dp, vertical = 10.dp),
                                     ) {
@@ -601,11 +596,11 @@ fun FriendsScreen(
                                 }
                             }
                         } else {
-                            sortedFriends.forEachIndexed { index, friend ->
+                            sortedFriends.forEachIndexed { _, friend ->
                                 CircleFriendRow(
                                     friend = friend,
                                     presence = feedByUser[friend.userId],
-                                    showDivider = index < sortedFriends.lastIndex,
+                                    showDivider = false,
                                     onClick = { onOpenProfile(friend.userId) },
                                 )
                             }
@@ -671,8 +666,7 @@ fun FriendsScreen(
                                         .fillMaxWidth()
                                         .height(216.dp)
                                         .clip(RoundedCornerShape(UndertoneRadius.Card))
-                                        .background(UndertoneBg)
-                                        .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card)),
+                                        .background(UndertoneBg),
                                 ) {
                                     Spacer(Modifier.weight(1f))
                                     CircularProgressIndicator(
@@ -697,7 +691,6 @@ fun FriendsScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(UndertoneRadius.Card))
                                         .background(UndertoneErrorMuted)
-                                        .border(1.dp, UndertoneError.copy(alpha = 0.4f), RoundedCornerShape(UndertoneRadius.Card))
                                         .padding(16.dp),
                                 ) {
                                     Text(
@@ -709,7 +702,7 @@ fun FriendsScreen(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .border(1.dp, UndertoneError.copy(alpha = 0.55f), CircleShape)
+                                            .background(UndertoneBg.copy(alpha = 0.55f))
                                             .clickable { scope.launch { fetchInviteLink() } }
                                             .padding(horizontal = 14.dp, vertical = 8.dp),
                                     ) {
@@ -744,7 +737,6 @@ fun FriendsScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(UndertoneRadius.Control))
                                         .background(UndertoneBg)
-                                        .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Control))
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
                                     Text(
@@ -769,11 +761,6 @@ fun FriendsScreen(
                                         animationSpec = tween(150),
                                         label = "copy_bg",
                                     )
-                                    val copyBorder by animateColorAsState(
-                                        targetValue = if (copiedInvite) UndertonePrimary.copy(alpha = 0.55f) else UndertoneHairlineStrong,
-                                        animationSpec = tween(150),
-                                        label = "copy_border",
-                                    )
                                     val copyFg by animateColorAsState(
                                         targetValue = if (copiedInvite) UndertonePrimary else UndertoneTextPrimary,
                                         animationSpec = tween(150),
@@ -788,7 +775,6 @@ fun FriendsScreen(
                                             .heightIn(min = 42.dp)
                                             .clip(CircleShape)
                                             .background(copyBg)
-                                            .border(1.dp, copyBorder, CircleShape)
                                             .clickable {
                                                 clipboardManager.setText(AnnotatedString(url))
                                                 copiedInvite = true
@@ -827,7 +813,7 @@ fun FriendsScreen(
                                                     type = "text/plain"
                                                     putExtra(
                                                         Intent.EXTRA_TEXT,
-                                                        "Join me on Undertone to share what we're listening to: $url",
+                                                        "Join me on Unda to share what we're listening to: $url",
                                                     )
                                                 }
                                                 context.startActivity(
@@ -865,7 +851,7 @@ fun FriendsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "Paste the full invite link (https://undertone.github.io/i/...) or just the short code.",
+                            text = "Paste the full invite link (https://viching16.github.io/unda/i/...) or just the short code.",
                             style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
                         )
 
@@ -943,7 +929,6 @@ private fun SearchResultRow(
                         text = "IN CIRCLE",
                         textColor = UndertonePrimary,
                         backgroundColor = UndertoneAccentMuted,
-                        borderColor = UndertonePrimary.copy(alpha = 0.3f),
                     )
                 }
 
@@ -952,7 +937,6 @@ private fun SearchResultRow(
                         text = if (hasIncoming) "RECEIVED" else "PENDING",
                         textColor = if (hasIncoming) UndertoneWarning else UndertoneTextSecondary,
                         backgroundColor = if (hasIncoming) UndertoneWarningMuted else UndertoneSurfaceHigh,
-                        borderColor = if (hasIncoming) UndertoneWarning.copy(alpha = 0.3f) else UndertoneHairlineStrong,
                     )
                 }
 
@@ -963,7 +947,6 @@ private fun SearchResultRow(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(UndertoneAccentMuted)
-                            .border(1.dp, UndertonePrimary.copy(alpha = 0.35f), CircleShape)
                             .clickable(onClick = onAddFriend)
                             .padding(horizontal = 11.dp, vertical = 6.dp),
                     ) {
@@ -986,11 +969,7 @@ private fun SearchResultRow(
             }
         }
         if (showDivider) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = UndertoneHairline,
-                modifier = Modifier.padding(horizontal = UndertoneSpacing.CardPadding),
-            )
+            Spacer(Modifier.height(0.dp))
         }
     }
 }
@@ -1073,7 +1052,6 @@ private fun IncomingRequestRow(
                         .heightIn(min = 38.dp)
                         .clip(CircleShape)
                         .background(UndertoneSurfaceHigh)
-                        .border(1.dp, UndertoneHairlineStrong, CircleShape)
                         .clickable(onClick = onDecline)
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 ) {
@@ -1089,11 +1067,7 @@ private fun IncomingRequestRow(
             }
         }
         if (showDivider) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = UndertoneHairline,
-                modifier = Modifier.padding(horizontal = UndertoneSpacing.CardPadding),
-            )
+            Spacer(Modifier.height(0.dp))
         }
     }
 }
@@ -1146,7 +1120,6 @@ private fun OutgoingRequestRow(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(UndertoneSurfaceHigh)
-                    .border(1.dp, UndertoneHairlineStrong, CircleShape)
                     .clickable(onClick = onCancel)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
@@ -1160,11 +1133,7 @@ private fun OutgoingRequestRow(
             }
         }
         if (showDivider) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = UndertoneHairline,
-                modifier = Modifier.padding(horizontal = UndertoneSpacing.CardPadding),
-            )
+            Spacer(Modifier.height(0.dp))
         }
     }
 }
@@ -1221,7 +1190,6 @@ private fun CircleFriendRow(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(UndertoneAccentMuted)
-                                    .border(1.dp, UndertonePrimary.copy(alpha = 0.28f), CircleShape)
                                     .padding(horizontal = 7.dp, vertical = 2.dp),
                             ) {
                                 LiveSignalBars(
@@ -1252,7 +1220,6 @@ private fun CircleFriendRow(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(UndertoneWarningMuted)
-                                    .border(1.dp, UndertoneWarning.copy(alpha = 0.28f), CircleShape)
                                     .padding(horizontal = 7.dp, vertical = 2.dp),
                             ) {
                                 Icon(
@@ -1337,11 +1304,7 @@ private fun CircleFriendRow(
         }
 
         if (showDivider) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = UndertoneHairline,
-                modifier = Modifier.padding(horizontal = UndertoneSpacing.CardPadding),
-            )
+            Spacer(Modifier.height(0.dp))
         }
     }
 }
@@ -1357,11 +1320,6 @@ private fun CircularAvatar(
         AvatarTone.PAUSED -> UndertoneWarningMuted
         AvatarTone.IDLE -> UndertoneSurfaceHigh
     }
-    val borderColor = when (tone) {
-        AvatarTone.LIVE -> UndertonePrimary.copy(alpha = 0.4f)
-        AvatarTone.PAUSED -> UndertoneWarning.copy(alpha = 0.35f)
-        AvatarTone.IDLE -> UndertoneHairlineStrong
-    }
     val textColor = when (tone) {
         AvatarTone.LIVE -> UndertonePrimary
         AvatarTone.PAUSED -> UndertoneWarning
@@ -1373,8 +1331,7 @@ private fun CircularAvatar(
         modifier = modifier
             .size(40.dp)
             .clip(CircleShape)
-            .background(bgColor)
-            .border(1.dp, borderColor, CircleShape),
+            .background(bgColor),
     ) {
         Text(
             text = label.take(1).uppercase(),
@@ -1392,13 +1349,11 @@ private fun StatusPill(
     text: String,
     textColor: Color,
     backgroundColor: Color,
-    borderColor: Color,
 ) {
     Box(
         modifier = Modifier
             .clip(CircleShape)
             .background(backgroundColor)
-            .border(1.dp, borderColor, CircleShape)
             .padding(horizontal = 9.dp, vertical = 4.dp),
     ) {
         Text(
@@ -1431,7 +1386,6 @@ private fun FeedbackBanner(
             .fillMaxWidth()
             .clip(RoundedCornerShape(UndertoneRadius.Control))
             .background(bg)
-            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(UndertoneRadius.Control))
             .padding(horizontal = 14.dp, vertical = 11.dp),
     ) {
         Box(
@@ -1471,10 +1425,10 @@ private fun InviteCodeInputField(
     onDone: () -> Unit,
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) UndertonePrimary.copy(alpha = 0.65f) else UndertoneHairlineStrong,
+    val bgColor by animateColorAsState(
+        targetValue = if (isFocused) UndertoneSurfaceHigh else UndertoneBg,
         animationSpec = tween(150),
-        label = "invite_code_border",
+        label = "invite_code_bg",
     )
 
     Row(
@@ -1483,14 +1437,13 @@ private fun InviteCodeInputField(
             .fillMaxWidth()
             .heightIn(min = 46.dp)
             .clip(RoundedCornerShape(UndertoneRadius.Control))
-            .background(UndertoneBg)
-            .border(1.dp, borderColor, RoundedCornerShape(UndertoneRadius.Control))
+            .background(bgColor)
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) {
                 Text(
-                    text = "undertone.github.io/i/... or code",
+                    text = "viching16.github.io/unda/i/... or code",
                     style = UndertoneMonoStyle.copy(
                         color = UndertoneTextTertiary,
                         fontSize = 12.sp,

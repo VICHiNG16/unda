@@ -3,8 +3,8 @@ package app.undertone.feature.profile
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +37,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -54,10 +53,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -85,7 +88,6 @@ import app.undertone.core.ui.UndertoneCircleIconButton
 import app.undertone.core.ui.UndertoneDisplayStyle
 import app.undertone.core.ui.UndertoneError
 import app.undertone.core.ui.UndertoneHairline
-import app.undertone.core.ui.UndertoneHairlineStrong
 import app.undertone.core.ui.UndertoneHeader
 import app.undertone.core.ui.UndertoneLabelStyle
 import app.undertone.core.ui.UndertoneModal
@@ -277,8 +279,8 @@ fun ProfileScreen(
                         UndertoneCircleIconButton(
                             onClick = {
                                 val text = d.nowPlaying?.let { np ->
-                                    "${d.profile.displayName ?: d.profile.username} (@${d.profile.username}) is listening to \"${np.track.title}\" - ${np.track.artist} on Undertone"
-                                } ?: "Check out @${d.profile.username} on Undertone"
+                                    "${d.profile.displayName ?: d.profile.username} (@${d.profile.username}) is listening to \"${np.track.title}\" - ${np.track.artist} on Unda"
+                                } ?: "Check out @${d.profile.username} on Unda"
                                 val share = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, text)
@@ -308,7 +310,7 @@ fun ProfileScreen(
                                 expanded = menuExpanded,
                                 onDismissRequest = { menuExpanded = false },
                                 containerColor = UndertoneSurfaceHigh,
-                                border = BorderStroke(1.dp, UndertoneHairlineStrong),
+                                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.06f)),
                                 shape = RoundedCornerShape(UndertoneRadius.Card),
                             ) {
                                 if (d?.isFriend == true && onRemoveFriend != null) {
@@ -441,7 +443,7 @@ fun ProfileScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    // Identity Card (rounded-2xl, 48dp sage-dim monogram + inline live/incognito status)
+                    // Open Editorial Identity Hero (directly on obsidian canvas)
                     item {
                         val relationTag = when {
                             isOwnProfile -> "YOU"
@@ -449,45 +451,28 @@ fun ProfileScreen(
                             else -> "PROFILE"
                         }
                         val displayName = d.profile.displayName ?: d.profile.username
-                        val showInlineStatus = isOwnProfile
                         Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(UndertoneRadius.Card))
-                                .background(UndertoneSurface)
-                                .border(
-                                    width = 1.dp,
-                                    color = UndertoneHairline,
-                                    shape = RoundedCornerShape(UndertoneRadius.Card),
-                                ),
+                                .padding(vertical = 4.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(UndertoneRadius.Card))
-                                        .background(if (isInvisible) UndertoneWarningMuted else UndertoneAccentMuted)
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isInvisible) {
-                                                UndertoneWarning.copy(alpha = 0.35f)
-                                            } else {
-                                                UndertonePrimary.copy(alpha = 0.30f)
-                                            },
-                                            shape = RoundedCornerShape(UndertoneRadius.Card),
-                                        ),
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (isInvisible) UndertoneWarningMuted else UndertoneAccentMuted),
                                 ) {
                                     Text(
                                         text = displayName.take(1).uppercase(),
                                         style = UndertoneDisplayStyle.copy(
-                                            fontSize = 20.sp,
-                                            lineHeight = 22.sp,
+                                            fontSize = 22.sp,
+                                            lineHeight = 24.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = if (isInvisible) UndertoneWarning else UndertonePrimary,
                                         ),
@@ -502,8 +487,8 @@ fun ProfileScreen(
                                         Text(
                                             text = displayName,
                                             style = MaterialTheme.typography.titleMedium.copy(
-                                                fontSize = 18.sp,
-                                                lineHeight = 22.sp,
+                                                fontSize = 20.sp,
+                                                lineHeight = 24.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 color = UndertoneTextPrimary,
                                             ),
@@ -539,8 +524,7 @@ fun ProfileScreen(
                                 }
                             }
 
-                            if (showInlineStatus) {
-                                HorizontalDivider(thickness = 1.dp, color = UndertoneHairline)
+                            if (isOwnProfile) {
                                 when {
                                     isInvisible -> {
                                         Row(
@@ -548,8 +532,9 @@ fun ProfileScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(UndertoneWarningMuted.copy(alpha = 0.55f))
-                                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                                                .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                                .background(UndertoneWarningMuted)
+                                                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -620,8 +605,9 @@ fun ProfileScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(UndertoneWarningMuted.copy(alpha = 0.45f))
-                                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                                                .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                                .background(UndertoneWarningMuted)
+                                                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
@@ -673,7 +659,9 @@ fun ProfileScreen(
                                             verticalArrangement = Arrangement.spacedBy(7.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                                                .clip(RoundedCornerShape(UndertoneRadius.Control))
+                                                .background(UndertoneSurface)
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -729,7 +717,7 @@ fun ProfileScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(4.dp)
+                                                    .height(3.dp)
                                                     .clip(CircleShape)
                                                     .background(UndertoneSurfaceHigh),
                                             ) {
@@ -738,7 +726,7 @@ fun ProfileScreen(
                                                         .fillMaxWidth(
                                                             if (primarySession.listenRecordedForCycle) 1f else ratio,
                                                         )
-                                                        .height(4.dp)
+                                                        .height(3.dp)
                                                         .clip(CircleShape)
                                                         .background(UndertonePrimary),
                                                 )
@@ -752,7 +740,7 @@ fun ProfileScreen(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                                                .padding(horizontal = 2.dp),
                                         ) {
                                             Box(
                                                 modifier = Modifier
@@ -763,7 +751,7 @@ fun ProfileScreen(
                                             Text(
                                                 text = "Nothing playing right now",
                                                 style = UndertoneMonoStyle.copy(
-                                                    color = UndertoneTextSecondary,
+                                                    color = UndertoneTextTertiary,
                                                 ),
                                             )
                                         }
@@ -867,11 +855,6 @@ fun ProfileScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(UndertoneRadius.Card))
                                         .background(UndertoneAccentMuted)
-                                        .border(
-                                            width = 1.dp,
-                                            color = UndertonePrimary.copy(alpha = 0.28f),
-                                            shape = RoundedCornerShape(UndertoneRadius.Card),
-                                        )
                                         .padding(14.dp),
                                 ) {
                                     Row(
@@ -953,7 +936,7 @@ fun ProfileScreen(
                                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
                                             ) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
@@ -993,27 +976,20 @@ fun ProfileScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .padding(start = 26.dp)
-                                                        .height(4.dp)
+                                                        .height(3.dp)
                                                         .clip(CircleShape)
                                                         .background(UndertoneSurfaceHigh),
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
                                                             .fillMaxWidth(ratio.coerceIn(0.06f, 1f))
-                                                            .height(4.dp)
+                                                            .height(3.dp)
                                                             .clip(CircleShape)
                                                             .background(
                                                                 if (idx == 0) UndertonePrimary else UndertonePrimary.copy(alpha = 0.45f),
                                                             ),
                                                     )
                                                 }
-                                            }
-                                            if (idx < d.topArtistsThisWeek.lastIndex) {
-                                                HorizontalDivider(
-                                                    thickness = 1.dp,
-                                                    color = UndertoneHairline,
-                                                    modifier = Modifier.padding(horizontal = 14.dp),
-                                                )
                                             }
                                         }
                                     }
@@ -1048,7 +1024,7 @@ fun ProfileScreen(
                                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                                 }
                                             },
-                                            showDivider = idx < stats.topTracks.lastIndex,
+                                            showDivider = false,
                                         )
                                     }
                                 }
@@ -1130,7 +1106,6 @@ fun ProfileScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(UndertoneRadius.Card))
                                         .background(UndertoneSurface)
-                                        .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card))
                                         .padding(20.dp),
                                 ) {
                                     Text(
@@ -1197,34 +1172,7 @@ fun ProfileScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(shape)
-                                        .background(UndertoneSurface)
-                                        .drawBehind {
-                                            val stroke = 1.dp.toPx()
-                                            drawRect(
-                                                color = UndertoneHairline,
-                                                topLeft = Offset.Zero,
-                                                size = Size(stroke, size.height),
-                                            )
-                                            drawRect(
-                                                color = UndertoneHairline,
-                                                topLeft = Offset(size.width - stroke, 0f),
-                                                size = Size(stroke, size.height),
-                                            )
-                                            if (isFirst) {
-                                                drawRect(
-                                                    color = UndertoneHairline,
-                                                    topLeft = Offset.Zero,
-                                                    size = Size(size.width, stroke),
-                                                )
-                                            }
-                                            if (isLast) {
-                                                drawRect(
-                                                    color = UndertoneHairline,
-                                                    topLeft = Offset(0f, size.height - stroke),
-                                                    size = Size(size.width, stroke),
-                                                )
-                                            }
-                                        },
+                                        .background(UndertoneSurface),
                                 ) {
                                     ProfileTrackRow(
                                         track = item.track,
@@ -1243,7 +1191,7 @@ fun ProfileScreen(
                                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                             }
                                         },
-                                        showDivider = !isLast,
+                                        showDivider = false,
                                     )
                                 }
                             }
@@ -1331,7 +1279,6 @@ private fun CompactMetricTile(
         modifier = modifier
             .clip(RoundedCornerShape(UndertoneRadius.Control))
             .background(UndertoneSurface)
-            .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Control))
             .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
         Text(
@@ -1381,6 +1328,7 @@ private fun ProfileTrackRow(
     onOpenExternal: () -> Unit,
     showDivider: Boolean = false,
 ) {
+    val canPreview = track.hasPreviewCandidate || track.title.isNotBlank()
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1391,17 +1339,19 @@ private fun ProfileTrackRow(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(42.dp)
                     .clip(RoundedCornerShape(UndertoneRadius.Sm))
                     .background(UndertoneSurfaceHigh)
-                    .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Sm)),
+                    .then(
+                        if (canPreview) Modifier.clickable(onClick = onTogglePreview) else Modifier,
+                    ),
             ) {
                 if (!track.coverUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = track.coverUrl,
                         contentDescription = track.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(42.dp),
                     )
                 } else {
                     Icon(
@@ -1410,6 +1360,63 @@ private fun ProfileTrackRow(
                         tint = UndertoneTextTertiary,
                         modifier = Modifier.size(18.dp),
                     )
+                }
+
+                if (isPlayingPreview) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val strokePx = 2.dp.toPx()
+                        val inset = strokePx / 2f
+                        val r = (UndertoneRadius.Sm.toPx() - inset).coerceAtLeast(2f)
+                        val rrPath = Path().apply {
+                            addRoundRect(
+                                RoundRect(
+                                    rect = Rect(inset, inset, size.width - inset, size.height - inset),
+                                    cornerRadius = CornerRadius(r, r),
+                                ),
+                            )
+                        }
+                        val measure = PathMeasure().apply { setPath(rrPath, false) }
+                        val progressPath = Path()
+                        measure.getSegment(
+                            startDistance = 0f,
+                            stopDistance = measure.length * previewProgress.coerceIn(0f, 1f),
+                            destination = progressPath,
+                            startWithMoveTo = true,
+                        )
+                        drawPath(
+                            path = progressPath,
+                            color = UndertonePrimary,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                        )
+                    }
+                }
+
+                if (canPreview) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(3.dp)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(UndertoneBg.copy(alpha = 0.78f)),
+                    ) {
+                        if (isLoadingPreview) {
+                            CircularProgressIndicator(
+                                strokeWidth = 1.5.dp,
+                                color = UndertonePrimary,
+                                trackColor = Color.Transparent,
+                                modifier = Modifier.size(10.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isPlayingPreview) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isPlayingPreview) "Stop preview" else "Play preview",
+                                tint = if (isPlayingPreview) UndertonePrimary else UndertoneTextPrimary,
+                                modifier = Modifier.size(11.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1441,51 +1448,6 @@ private fun ProfileTrackRow(
                 )
             }
 
-            Spacer(Modifier.width(8.dp))
-
-            if (track.hasPreviewCandidate || track.title.isNotBlank()) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(36.dp)) {
-                    if (isLoadingPreview) {
-                        CircularProgressIndicator(
-                            strokeWidth = 1.75.dp,
-                            color = UndertonePrimary,
-                            trackColor = UndertoneHairline,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    } else {
-                        if (isPlayingPreview) {
-                            CircularProgressIndicator(
-                                progress = { previewProgress.coerceIn(0f, 1f) },
-                                strokeWidth = 2.dp,
-                                color = UndertonePrimary,
-                                trackColor = UndertoneHairline,
-                                modifier = Modifier.size(36.dp),
-                            )
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(if (isPlayingPreview) UndertoneAccentMuted else UndertoneSurfaceHigh)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isPlayingPreview) UndertonePrimary.copy(alpha = 0.5f) else UndertoneHairline,
-                                    shape = CircleShape,
-                                )
-                                .clickable(onClick = onTogglePreview),
-                        ) {
-                            Icon(
-                                imageVector = if (isPlayingPreview) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (isPlayingPreview) "Stop preview" else "Play preview",
-                                tint = if (isPlayingPreview) UndertonePrimary else UndertoneTextPrimary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
             Spacer(Modifier.width(6.dp))
 
             UndertoneCircleIconButton(
@@ -1493,16 +1455,18 @@ private fun ProfileTrackRow(
                 icon = Icons.AutoMirrored.Rounded.OpenInNew,
                 contentDescription = "Open in ${preferredPlatform.displayName}",
                 size = 32.dp,
-                containerColor = UndertoneSurfaceHigh,
-                borderColor = UndertoneHairline,
-                tint = UndertoneTextSecondary,
+                containerColor = Color.Transparent,
+                borderColor = Color.Transparent,
+                tint = UndertoneTextTertiary,
             )
         }
         if (showDivider) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = UndertoneHairline,
-                modifier = Modifier.padding(horizontal = 12.dp),
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .height(0.5.dp)
+                    .background(Color.White.copy(alpha = 0.04f)),
             )
         }
     }

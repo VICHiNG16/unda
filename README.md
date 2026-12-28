@@ -1,45 +1,37 @@
-# Undertone
+# unda
 
-Aplicație Android **open source (GPL-3.0)** care le arată prietenilor ce muzică asculți — **indiferent de platforma de streaming** (Spotify, YouTube Music, Apple Music, Deezer, Tidal, SoundCloud, Amazon Music, Qobuz, playere locale), cu **preview audio de 30s** (Deezer + fallback iTunes/Apple Music) și un **catalog central** cu potrivire pe server.
+Unda lets friends see what each other is listening to across Spotify, YouTube Music, Apple Music, Deezer, Tidal, and local players. It runs on Android (`app.unda`) and in the browser.
 
-## Arhitectură
+Web app: https://viching16.github.io/unda/
+Source and releases: https://github.com/VICHiNG16/unda
 
-- **Detecție universală (`core:detection`)**: `NotificationListenerService` + `MediaSessionManager`. `onNotificationPosted` este gol intenționat — nu citim mesaje sau alte notificări.
-- **State machine pur KMP (`core:domain`)**: regulile R1–R10 (debounce 2s, acumulare `elapsedRealtime`, prag ascultare Last.fm, detectare repeat, arbitrare multi-sesiune, excludere pachet propriu, timeout pauză 10 min, procesare serială).
-- **Normalizare & matching pe server (`supabase/functions/resolve-track`)**: singura sursă de adevăr, actualizabilă instant fără update de APK.
-- **Catalog canonic (`supabase/migrations`)**: Postgres + RLS + RPC-uri `SECURITY DEFINER`, `raw_key` SHA-256 calculat pe server, `track_aliases`, `resolution_queue` cu claim atomic.
-- **Sync offline-first (`core:data`)**: Room outbox (coalescat pentru `now_playing`, batch 50 pentru `listens`) + WorkManager backoff exponențial.
-- **Preview audio (`core:player`)**: Media3 ExoPlayer cu audio focus automat, cerere proaspătă a URL-ului la redare (token-urile Deezer `hdnea` expiră) și retry unic la HTTP 403.
-- **Distribuție dublă**: flavor `foss` (zero biblioteci proprietare Google) și flavor `play`.
+## Install
 
-## Pornire rapidă (local)
+Grab the latest FOSS APK from [Releases](https://github.com/VICHiNG16/unda/releases/latest) or track it in Obtainium so Android skips the restricted settings prompt. See [docs/INSTALL.md](docs/INSTALL.md) for manual APK steps.
 
-1. Deschide proiectul în Android Studio (sau folosește Gradle wrapper cu JDK 21).
-2. **Mod Demo & Detection Lab (fără backend):** lasă `SUPABASE_URL` gol în `local.properties`. Poți testa imediat:
-   - **Detection Lab** pe orice player muzical de pe telefon (inclusiv export fixture JSON).
-   - **Feed demo** cu preview-uri audio reale de 30s din API-ul public Deezer.
-3. **Conectare Supabase (free tier):**
-   - Creează un proiect gratuit pe Supabase și aplică migrațiile din `supabase/migrations/`.
-   - Deploy Edge Functions (`resolve-track`, `delete-account`).
-   - Adaugă în `local.properties`:
-     ```properties
-     SUPABASE_URL=https://PROIECT.supabase.co
-     SUPABASE_PUBLISHABLE_KEY=CHEIA_TA_PUBLICABILA
-     ```
+## Build
 
-## Comenzi de verificare
+Android (JDK 21):
 
-```powershell
-# Teste matching TypeScript (local cu Node 22)
-node --experimental-strip-types supabase/functions/_shared/matching.test.ts
-
-# Teste unitare KMP + Android (ambele flavors)
-.\gradlew.bat :core:domain:jvmTest testFossDebugUnitTest testPlayDebugUnitTest
-
-# Lint & build APK-uri
-.\gradlew.bat assembleFossDebug assemblePlayDebug lintFossDebug
+```
+./gradlew :core:domain:jvmTest testFossDebugUnitTest testPlayDebugUnitTest
+./gradlew assembleFossDebug assemblePlayDebug lintFossDebug
 ```
 
-## Licență
+Web (Node 22):
 
-GNU General Public License v3.0 — vezi [LICENSE](LICENSE).
+```
+cd web
+npm ci
+npm run build
+```
+
+Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `local.properties` or the environment to connect to a Supabase project. Leave them empty to run in demo mode.
+
+## Privacy
+
+Android reads only active media session metadata from allowed music apps. It does not read notifications, messages, or emails. See [docs/PRIVACY.md](docs/PRIVACY.md) for retention and export details.
+
+## License
+
+GPL-3.0. See [LICENSE](LICENSE).

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -59,12 +60,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -96,14 +102,14 @@ fun UndertoneCircleIconButton(
     modifier: Modifier = Modifier,
     size: Dp = 36.dp,
     containerColor: Color = UndertoneSurface,
-    borderColor: Color = UndertoneHairline,
+    borderColor: Color = Color.Transparent,
     tint: Color = UndertoneTextSecondary,
 ) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = if (borderColor != Color.Transparent) BorderStroke(1.dp, borderColor) else null,
         modifier = modifier.size(size),
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -197,7 +203,7 @@ fun UndertoneHeader(
             )
         }
         if (showBottomDivider) {
-            HorizontalDivider(thickness = 1.dp, color = UndertoneHairline)
+            HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.04f))
         }
     }
 }
@@ -217,7 +223,6 @@ fun <T> UndertoneSegmentedBar(
             .fillMaxWidth()
             .clip(RoundedCornerShape(UndertoneRadius.Pill))
             .background(UndertoneSurface)
-            .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Pill))
             .padding(4.dp),
     ) {
         options.forEach { (value, label) ->
@@ -226,11 +231,6 @@ fun <T> UndertoneSegmentedBar(
                 targetValue = if (isSelected) UndertoneSurfaceHigh else Color.Transparent,
                 animationSpec = tween(durationMillis = 160),
                 label = "segment_bg",
-            )
-            val borderColor by animateColorAsState(
-                targetValue = if (isSelected) UndertoneHairlineStrong else Color.Transparent,
-                animationSpec = tween(durationMillis = 160),
-                label = "segment_border",
             )
             val contentColor by animateColorAsState(
                 targetValue = if (isSelected) UndertoneTextPrimary else UndertoneTextSecondary,
@@ -247,7 +247,6 @@ fun <T> UndertoneSegmentedBar(
                     .heightIn(min = 34.dp)
                     .clip(RoundedCornerShape(UndertoneRadius.Pill))
                     .background(containerColor)
-                    .border(1.dp, borderColor, RoundedCornerShape(UndertoneRadius.Pill))
                     .clickable { onSelect(value) }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
@@ -299,10 +298,10 @@ fun UndertoneSearchField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) UndertoneHairlineStrong else UndertoneHairline,
+    val bgColor by animateColorAsState(
+        targetValue = if (isFocused) UndertoneSurfaceHigh else UndertoneSurface,
         animationSpec = tween(durationMillis = 150),
-        label = "search_border",
+        label = "search_bg",
     )
     val iconTint by animateColorAsState(
         targetValue = if (isFocused) UndertonePrimary else UndertoneTextSecondary,
@@ -316,8 +315,7 @@ fun UndertoneSearchField(
             .fillMaxWidth()
             .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(UndertoneRadius.Pill))
-            .background(UndertoneSurface)
-            .border(1.dp, borderColor, RoundedCornerShape(UndertoneRadius.Pill))
+            .background(bgColor)
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Icon(
@@ -356,7 +354,7 @@ fun UndertoneSearchField(
                 modifier = Modifier
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(UndertoneSurfaceHigh)
+                    .background(if (isFocused) UndertoneSurfaceHighest else UndertoneSurfaceHigh)
                     .clickable {
                         if (onClear != null) onClear() else onValueChange("")
                     },
@@ -411,7 +409,6 @@ fun UndertoneSection(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(UndertoneRadius.Card))
                 .background(UndertoneSurface)
-                .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card))
                 .padding(contentPadding),
             content = content,
         )
@@ -493,8 +490,8 @@ fun UndertoneSettingRow(
         }
         if (showDivider) {
             HorizontalDivider(
-                thickness = 1.dp,
-                color = UndertoneHairline,
+                thickness = 0.5.dp,
+                color = Color.White.copy(alpha = 0.04f),
                 modifier = Modifier.padding(horizontal = UndertoneSpacing.Md),
             )
         }
@@ -521,7 +518,7 @@ fun UndertoneModal(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(UndertoneRadius.Modal))
                 .background(UndertoneSurface)
-                .border(1.dp, UndertoneHairlineStrong, RoundedCornerShape(UndertoneRadius.Modal))
+                .border(0.5.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(UndertoneRadius.Modal))
                 .padding(20.dp),
         ) {
             if (!eyebrow.isNullOrBlank()) {
@@ -539,9 +536,7 @@ fun UndertoneModal(
                 style = MaterialTheme.typography.titleLarge.copy(color = UndertoneTextPrimary),
             )
 
-            Spacer(Modifier.height(14.dp))
-            HorizontalDivider(thickness = 1.dp, color = UndertoneHairline)
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
 
             content()
 
@@ -556,7 +551,7 @@ fun UndertoneModal(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .clip(RoundedCornerShape(UndertoneRadius.Pill))
-                            .border(1.dp, UndertoneHairlineStrong, RoundedCornerShape(UndertoneRadius.Pill))
+                            .background(UndertoneSurfaceHigh)
                             .clickable { (onDismissClick ?: onDismissRequest)() }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
@@ -679,6 +674,46 @@ private fun ResonateGlyph(
 }
 
 @Composable
+private fun Modifier.roundedRectProgressStroke(
+    progress: Float,
+    cornerRadius: Dp,
+    strokeWidth: Dp,
+    color: Color,
+): Modifier {
+    val outlinePath = remember { Path() }
+    val segmentPath = remember { Path() }
+    val pathMeasure = remember { PathMeasure() }
+    val clamped = progress.coerceIn(0f, 1f)
+
+    return this.drawWithContent {
+        drawContent()
+        if (clamped > 0f) {
+            val strokePx = strokeWidth.toPx()
+            val inset = strokePx / 2f
+            val r = (cornerRadius.toPx() - inset).coerceAtLeast(0f)
+            outlinePath.reset()
+            outlinePath.addRoundRect(
+                RoundRect(
+                    left = inset,
+                    top = inset,
+                    right = size.width - inset,
+                    bottom = size.height - inset,
+                    cornerRadius = CornerRadius(r, r),
+                ),
+            )
+            pathMeasure.setPath(outlinePath, false)
+            segmentPath.reset()
+            pathMeasure.getSegment(0f, pathMeasure.length * clamped, segmentPath, true)
+            drawPath(
+                path = segmentPath,
+                color = color,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+            )
+        }
+    }
+}
+
+@Composable
 fun TrackFeedCard(
     item: FeedItem,
     isPlayingPreview: Boolean,
@@ -721,8 +756,7 @@ fun TrackFeedCard(
     val totalReactions = item.reactions.sumOf { it.count }
     val resonatedByMe = item.reactions.any { it.emoji == RESONATE_REACTION_KEY && it.reactedByMe }
     val showReport = onReportWrongMatch != null && !isDemo && item.track.isResolved
-    val showFooter = onToggleVibe != null || (isOwnCard && totalReactions > 0) || showReport
-    val cardBorderColor = if (isLive) UndertonePrimary.copy(alpha = 0.28f) else UndertoneHairline
+    val hasPreview = item.track.hasPreviewCandidate || item.track.title.isNotBlank()
 
     val rightMetaText = buildString {
         append(item.platform.shortLabel.uppercase())
@@ -736,13 +770,13 @@ fun TrackFeedCard(
 
     Surface(
         onClick = onUserClick,
-        shape = RoundedCornerShape(UndertoneRadius.Card),
+        shape = RoundedCornerShape(18.dp),
         color = UndertoneSurface,
-        border = BorderStroke(1.dp, cardBorderColor),
+        border = null,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(UndertoneSpacing.CardPadding)) {
-            // Top Onda row: circular avatar, user name, LIVE/PAUSED pill, right mono metadata
+            // Top seamless row: borderless avatar, name, inline live bars / amber dot, right mono meta + quiet flag
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -757,12 +791,7 @@ fun TrackFeedCard(
                         modifier = Modifier
                             .size(24.dp)
                             .clip(CircleShape)
-                            .background(if (isLive) UndertoneAccentMuted else UndertoneSurfaceHigh)
-                            .border(
-                                width = 1.dp,
-                                color = if (isLive) UndertonePrimary.copy(alpha = 0.45f) else UndertoneHairlineStrong,
-                                shape = CircleShape,
-                            ),
+                            .background(if (isLive) UndertoneAccentMuted else UndertoneSurfaceHigh),
                     ) {
                         Text(
                             text = (item.displayName ?: item.username).take(1).uppercase(),
@@ -786,98 +815,124 @@ fun TrackFeedCard(
                     )
                     if (isLive) {
                         Spacer(Modifier.width(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(UndertoneRadius.Pill))
-                                .background(UndertoneAccentMuted)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        ) {
-                            LiveSignalBars(
-                                color = UndertonePrimary,
-                                isAnimating = true,
-                                barCount = 3,
-                                barWidth = 1.5.dp,
-                                barSpacing = 1.5.dp,
-                                height = 9.dp,
-                            )
-                            Text(
-                                text = "LIVE",
-                                style = UndertoneLabelStyle.copy(
-                                    color = UndertonePrimary,
-                                    fontSize = 9.sp,
-                                    lineHeight = 11.sp,
-                                    letterSpacing = 0.9.sp,
-                                ),
-                            )
-                        }
+                        LiveSignalBars(
+                            color = UndertonePrimary,
+                            isAnimating = true,
+                            barCount = 3,
+                            barWidth = 1.75.dp,
+                            barSpacing = 1.5.dp,
+                            height = 10.dp,
+                        )
                     } else if (isPaused) {
-                        Spacer(Modifier.width(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        Spacer(Modifier.width(7.dp))
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(UndertoneRadius.Pill))
-                                .background(UndertoneWarningMuted)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Pause,
-                                contentDescription = null,
-                                tint = UndertoneWarning,
-                                modifier = Modifier.size(10.dp),
-                            )
-                            Text(
-                                text = "PAUSED",
-                                style = UndertoneLabelStyle.copy(
-                                    color = UndertoneWarning,
-                                    fontSize = 9.sp,
-                                    lineHeight = 11.sp,
-                                    letterSpacing = 0.8.sp,
-                                ),
-                            )
-                        }
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(UndertoneWarning),
+                        )
                     }
                 }
 
                 Spacer(Modifier.width(8.dp))
 
-                Text(
-                    text = rightMetaText,
-                    style = UndertoneMonoStyle.copy(
-                        color = if (isLive) UndertonePrimary.copy(alpha = 0.88f) else UndertoneTextSecondary,
-                    ),
-                    maxLines = 1,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = rightMetaText,
+                        style = UndertoneMonoStyle.copy(
+                            color = if (isLive) UndertonePrimary.copy(alpha = 0.88f) else UndertoneTextSecondary,
+                        ),
+                        maxLines = 1,
+                    )
+                    if (showReport) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .clickable { onReportWrongMatch?.invoke() },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Flag,
+                                contentDescription = "Report",
+                                tint = UndertoneTextTertiary.copy(alpha = 0.6f),
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(12.dp))
 
-            // Cover art (60dp rounded-xl), track title/artist/meta, circular transport buttons
+            // Main row: directly playable 58dp cover with corner badge & perimeter progress, title/artist, inline Resonate + Open
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val coverShape = RoundedCornerShape(14.dp)
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(60.dp)
-                        .clip(RoundedCornerShape(UndertoneRadius.Control))
+                        .size(58.dp)
+                        .clip(coverShape)
                         .background(UndertoneSurfaceHigh)
-                        .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Control)),
+                        .then(if (hasPreview) Modifier.clickable(onClick = onTogglePreview) else Modifier)
+                        .then(
+                            if (isPlayingPreview) {
+                                Modifier.roundedRectProgressStroke(
+                                    progress = previewProgress,
+                                    cornerRadius = 14.dp,
+                                    strokeWidth = 2.dp,
+                                    color = UndertonePrimary,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
                     if (!item.track.coverUrl.isNullOrBlank()) {
                         AsyncImage(
                             model = item.track.coverUrl,
                             contentDescription = item.track.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(60.dp),
+                            modifier = Modifier.fillMaxSize(),
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.Album,
                             contentDescription = null,
                             tint = if (isLive) UndertonePrimary else UndertoneTextTertiary,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(24.dp),
                         )
+                    }
+
+                    if (hasPreview) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(4.dp)
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(UndertoneBg.copy(alpha = 0.76f)),
+                        ) {
+                            if (isLoadingPreview) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 1.5.dp,
+                                    color = UndertonePrimary,
+                                    trackColor = Color.Transparent,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlayingPreview) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPlayingPreview) "Pause preview" else "Play preview",
+                                    tint = if (isPlayingPreview) UndertonePrimary else UndertoneTextPrimary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -899,20 +954,13 @@ fun TrackFeedCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val metaLine = when {
-                        (isPlayingPreview || isLoadingPreview) && !previewProviderLabel.isNullOrBlank() ->
-                            "PREVIEW \u00B7 ${previewProviderLabel.uppercase()}"
-                        !item.track.album.isNullOrBlank() ->
-                            item.track.album.orEmpty()
-                        else -> null
-                    }
-                    if (!metaLine.isNullOrBlank()) {
-                        Spacer(Modifier.height(3.dp))
+                    if ((isPlayingPreview || isLoadingPreview) && !previewProviderLabel.isNullOrBlank()) {
+                        Spacer(Modifier.height(2.dp))
                         Text(
-                            text = metaLine,
+                            text = "PREVIEW \u00B7 ${previewProviderLabel.uppercase()}",
                             style = UndertoneMonoStyle.copy(
                                 fontSize = 10.sp,
-                                color = if (isPlayingPreview || isLoadingPreview) UndertonePrimary else UndertoneTextTertiary,
+                                color = UndertonePrimary,
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -920,65 +968,89 @@ fun TrackFeedCard(
                     }
                 }
 
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(6.dp))
 
-                if (item.track.hasPreviewCandidate || item.track.title.isNotBlank()) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp)) {
-                        if (isLoadingPreview) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                color = UndertonePrimary,
-                                trackColor = UndertoneHairline,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        } else {
-                            if (isPlayingPreview) {
-                                CircularProgressIndicator(
-                                    progress = { previewProgress.coerceIn(0f, 1f) },
-                                    strokeWidth = 2.dp,
-                                    color = UndertonePrimary,
-                                    trackColor = UndertoneHairline,
-                                    modifier = Modifier.size(40.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (onToggleVibe != null) {
+                        val pillBg by animateColorAsState(
+                            targetValue = if (resonatedByMe) UndertoneAccentMuted else Color.Transparent,
+                            animationSpec = tween(durationMillis = 150),
+                            label = "resonate_bg",
+                        )
+                        val pillFg by animateColorAsState(
+                            targetValue = if (resonatedByMe) UndertonePrimary else UndertoneTextSecondary,
+                            animationSpec = tween(durationMillis = 150),
+                            label = "resonate_fg",
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(pillBg)
+                                .clickable { onToggleVibe(RESONATE_REACTION_KEY) }
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                        ) {
+                            ResonateGlyph(active = resonatedByMe, color = pillFg)
+                            if (totalReactions > 0) {
+                                Text(
+                                    text = totalReactions.toString(),
+                                    style = UndertoneMonoStyle.copy(
+                                        fontSize = 11.sp,
+                                        color = if (resonatedByMe) UndertonePrimary else UndertoneTextSecondary,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
                                 )
                             }
-                            UndertoneCircleIconButton(
-                                onClick = onTogglePreview,
-                                icon = if (isPlayingPreview) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (isPlayingPreview) "Pause preview" else "Play preview",
-                                size = 36.dp,
-                                containerColor = if (isPlayingPreview) UndertoneAccentMuted else UndertoneSurfaceHigh,
-                                borderColor = if (isPlayingPreview) UndertonePrimary.copy(alpha = 0.5f) else UndertoneHairlineStrong,
-                                tint = if (isPlayingPreview) UndertonePrimary else UndertoneTextPrimary,
+                        }
+                    } else if (isOwnCard && totalReactions > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(UndertoneAccentMuted)
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                        ) {
+                            ResonateGlyph(active = true, color = UndertonePrimary)
+                            Text(
+                                text = totalReactions.toString(),
+                                style = UndertoneMonoStyle.copy(
+                                    fontSize = 11.sp,
+                                    color = UndertonePrimary,
+                                    fontWeight = FontWeight.Medium,
+                                ),
                             )
                         }
                     }
+
+                    UndertoneCircleIconButton(
+                        onClick = {
+                            val url = preferredPlatform.buildOpenUrl(item.track.toTrackRef())
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }
+                        },
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = "Open in ${preferredPlatform.displayName}",
+                        size = 32.dp,
+                        containerColor = Color.Transparent,
+                        borderColor = Color.Transparent,
+                        tint = UndertoneTextTertiary,
+                    )
                 }
-
-                Spacer(Modifier.width(8.dp))
-
-                UndertoneCircleIconButton(
-                    onClick = {
-                        val url = preferredPlatform.buildOpenUrl(item.track.toTrackRef())
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        }
-                    },
-                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                    contentDescription = "Open in ${preferredPlatform.displayName}",
-                    size = 36.dp,
-                    containerColor = UndertoneSurfaceHigh,
-                    borderColor = UndertoneHairline,
-                    tint = UndertoneTextSecondary,
-                )
             }
 
-            // Soft 4dp rounded-full sage progress bar on live tracks
+            // Sleek 2.5dp rounded sage live progress bar (no redundant duration row)
             if (songProgress != null) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(11.dp))
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp),
+                        .height(2.5.dp),
                 ) {
                     val radius = size.height / 2f
                     drawRoundRect(
@@ -993,133 +1065,6 @@ fun TrackFeedCard(
                             size = Size(activeW.coerceAtLeast(size.height), size.height),
                             cornerRadius = CornerRadius(radius, radius),
                         )
-                    }
-                }
-                if (elapsedMs != null && durationMs != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = formatDurationMmSs(elapsedMs),
-                            style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneTextSecondary),
-                        )
-                        Text(
-                            text = formatDurationMmSs(durationMs),
-                            style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneTextTertiary),
-                        )
-                    }
-                }
-            }
-
-            // Footer: compact rounded-full Resonate pill + subtle Report link
-            if (showFooter) {
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider(thickness = 1.dp, color = UndertoneHairline)
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (onToggleVibe != null) {
-                        val pillBg by animateColorAsState(
-                            targetValue = if (resonatedByMe) UndertoneAccentMuted else UndertoneSurfaceHigh,
-                            animationSpec = tween(durationMillis = 150),
-                            label = "resonate_bg",
-                        )
-                        val pillBorder by animateColorAsState(
-                            targetValue = if (resonatedByMe) UndertonePrimary.copy(alpha = 0.55f) else UndertoneHairline,
-                            animationSpec = tween(durationMillis = 150),
-                            label = "resonate_border",
-                        )
-                        val pillFg by animateColorAsState(
-                            targetValue = if (resonatedByMe) UndertonePrimary else UndertoneTextSecondary,
-                            animationSpec = tween(durationMillis = 150),
-                            label = "resonate_fg",
-                        )
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(UndertoneRadius.Pill))
-                                .background(pillBg)
-                                .border(1.dp, pillBorder, RoundedCornerShape(UndertoneRadius.Pill))
-                                .clickable { onToggleVibe(RESONATE_REACTION_KEY) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            ResonateGlyph(active = resonatedByMe, color = pillFg)
-                            Text(
-                                text = if (resonatedByMe) "Resonated" else "Resonate",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = pillFg,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                            )
-                            if (totalReactions > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .height(10.dp)
-                                        .background(if (resonatedByMe) UndertonePrimary.copy(alpha = 0.35f) else UndertoneHairlineStrong),
-                                )
-                                Text(
-                                    text = totalReactions.toString(),
-                                    style = UndertoneMonoStyle.copy(
-                                        fontSize = 11.sp,
-                                        color = if (resonatedByMe) UndertonePrimary else UndertoneTextPrimary,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                )
-                            }
-                        }
-                    } else if (isOwnCard && totalReactions > 0) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(UndertoneRadius.Pill))
-                                .background(UndertoneAccentMuted)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            ResonateGlyph(active = true, color = UndertonePrimary)
-                            Text(
-                                text = if (totalReactions == 1) "1 resonance" else "$totalReactions resonances",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = UndertonePrimary,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                            )
-                        }
-                    } else {
-                        Spacer(Modifier.width(1.dp))
-                    }
-
-                    if (showReport) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(UndertoneRadius.Pill))
-                                .clickable { onReportWrongMatch?.invoke() }
-                                .padding(horizontal = 8.dp, vertical = 5.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Flag,
-                                contentDescription = null,
-                                tint = UndertoneTextTertiary,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Text(
-                                text = "Report",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = UndertoneTextTertiary,
-                                    fontSize = 11.sp,
-                                ),
-                            )
-                        }
                     }
                 }
             }
@@ -1145,7 +1090,7 @@ fun FloatingPreviewMiniBar(
         shadowElevation = 10.dp,
         shape = RoundedCornerShape(UndertoneRadius.Card),
         color = UndertoneSurface,
-        border = BorderStroke(1.dp, UndertoneHairlineStrong),
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.06f)),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -1159,8 +1104,7 @@ fun FloatingPreviewMiniBar(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(UndertoneRadius.Sm))
-                        .background(UndertoneSurfaceHigh)
-                        .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Sm)),
+                        .background(UndertoneSurfaceHigh),
                 ) {
                     if (!coverUrl.isNullOrBlank()) {
                         AsyncImage(
@@ -1242,7 +1186,7 @@ fun FloatingPreviewMiniBar(
                         contentDescription = if (isPaused) "Resume preview" else "Pause preview",
                         size = 34.dp,
                         containerColor = if (isPaused) UndertoneWarningMuted else UndertoneAccentMuted,
-                        borderColor = if (isPaused) UndertoneWarning.copy(alpha = 0.45f) else UndertonePrimary.copy(alpha = 0.45f),
+                        borderColor = Color.Transparent,
                         tint = if (isPaused) UndertoneWarning else UndertonePrimary,
                     )
                 }
@@ -1253,7 +1197,7 @@ fun FloatingPreviewMiniBar(
                     contentDescription = "Stop preview",
                     size = 34.dp,
                     containerColor = UndertoneSurfaceHigh,
-                    borderColor = UndertoneHairline,
+                    borderColor = Color.Transparent,
                     tint = UndertoneTextPrimary,
                 )
             }
@@ -1298,8 +1242,7 @@ fun QrCodeCanvas(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .clip(RoundedCornerShape(UndertoneRadius.Card))
-            .background(UndertoneSurface)
-            .border(1.dp, UndertoneHairlineStrong, RoundedCornerShape(UndertoneRadius.Card))
+            .background(UndertoneSurfaceHigh)
             .padding(14.dp),
     ) {
         Box(
@@ -1343,7 +1286,6 @@ fun RestrictedSettingsHelpCard(modifier: Modifier = Modifier) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(UndertoneRadius.Card))
             .background(UndertoneSurface)
-            .border(1.dp, UndertoneWarning.copy(alpha = 0.4f), RoundedCornerShape(UndertoneRadius.Card))
             .padding(16.dp),
     ) {
         Row(
@@ -1395,7 +1337,7 @@ fun RestrictedSettingsHelpCard(modifier: Modifier = Modifier) {
                 style = UndertoneMonoStyle.copy(color = UndertoneWarning, fontWeight = FontWeight.Medium),
             )
             Text(
-                text = "Return here and enable Undertone. Alternatively, install via Obtainium or IzzyOnDroid.",
+                text = "Return here and enable Unda. Alternatively, install via Obtainium or IzzyOnDroid.",
                 style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
             )
         }

@@ -1,7 +1,7 @@
 {
   "name": "04_spotify_podcast_ignored",
   "description": "Spotify episode detected via mediaId prefix is ignored.",
-  "ownPackageName": "app.undertone",
+  "ownPackageName": "app.unda",
   "youtubeOptIn": false,
   "steps": [
     {

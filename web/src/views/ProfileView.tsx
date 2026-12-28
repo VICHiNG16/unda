@@ -11,7 +11,7 @@ import {
   Share2,
   X,
 } from 'lucide-react';
-import { CoverArt, PlayRingButton, TrackFeedCard } from '../components/Shared';
+import { CoverPlayButton, TrackFeedCard } from '../components/Shared';
 import {
   buildOpenUrl,
   formatListeningTime,
@@ -114,11 +114,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   async function shareProfile() {
     const np = detail.nowPlaying;
     const text = np
-      ? `${detail.profile.displayName || detail.profile.username} (@${detail.profile.username}) is listening to "${np.track.title}" by ${np.track.artist} on Undertone`
-      : `Follow @${detail.profile.username} on Undertone`;
+      ? `${detail.profile.displayName || detail.profile.username} (@${detail.profile.username}) is listening to "${np.track.title}" by ${np.track.artist} on Unda`
+      : `Follow @${detail.profile.username} on Unda`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: 'Undertone', text });
+        await navigator.share({ title: 'Unda', text });
       } else {
         await navigator.clipboard.writeText(text);
         onNotify('Profile copied to clipboard.');
@@ -199,15 +199,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </header>
 
       <main className="content">
-        {/* onda_profil Identity Card */}
-        <div className="card" style={{ gap: 12 }}>
-          <div className="row" style={{ gap: 12 }}>
+        {/* Open editorial Profile Identity Hero directly on canvas */}
+        <div className="profile-hero">
+          <div className="row" style={{ gap: 14 }}>
             <div className="avatar lg">
               {(detail.profile.displayName || detail.profile.username).slice(0, 1).toUpperCase()}
             </div>
             <div className="col flex-1" style={{ gap: 3 }}>
               <div className="row" style={{ gap: 8 }}>
-                <span style={{ fontSize: 18, fontWeight: 500, letterSpacing: '-0.02em' }} className="truncate">
+                <span style={{ fontSize: 19, fontWeight: 500, letterSpacing: '-0.02em' }} className="truncate">
                   {detail.profile.displayName || detail.profile.username}
                 </span>
                 <span className={`badge ${isOwnProfile ? 'accent' : ''}`}>
@@ -221,13 +221,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           {isInvisible ? (
-            <div
-              className="row-between"
-              style={{
-                paddingTop: 10,
-                borderTop: '1px solid var(--hairline)',
-              }}
-            >
+            <div className="profile-status-pill warn">
               <div className="row" style={{ gap: 7, color: 'var(--warning)' }}>
                 <EyeOff size={14} />
                 <span className="small" style={{ color: 'var(--warning)', fontWeight: 500 }}>
@@ -245,13 +239,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               )}
             </div>
           ) : isOwnProfile && !isDemo && onPublishManual ? (
-            <div
-              className="row-between"
-              style={{
-                paddingTop: 10,
-                borderTop: '1px solid var(--hairline)',
-              }}
-            >
+            <div className="profile-status-pill">
               <span className="mono-meta muted" style={{ fontSize: 10.5 }}>
                 {detail.nowPlaying ? 'live on web' : 'manual presence'}
               </span>
@@ -420,31 +408,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     const isCurrent = previewState.activeTrackKey === key;
                     return (
                       <div key={key} className="setting-row" style={{ padding: '10px 12px' }}>
-                        <div className="row flex-1" style={{ gap: 11 }}>
-                          <CoverArt url={t.track.coverUrl} alt={t.track.title} size="md" />
-                          <div className="col flex-1" style={{ gap: 2 }}>
-                            <span className="small bold truncate">{t.track.title}</span>
-                            <span className="tiny muted truncate">{t.track.artist}</span>
-                          </div>
-                        </div>
-                        <div className="row" style={{ gap: 6 }}>
-                          <PlayRingButton
-                            size="sm"
+                        <div className="row flex-1" style={{ gap: 12 }}>
+                          <CoverPlayButton
+                            size="md"
+                            url={t.track.coverUrl}
+                            alt={t.track.title}
                             isPlaying={isCurrent && previewState.isPlaying}
                             isLoading={isCurrent && previewState.isLoading}
                             progress={isCurrent ? previewState.progress : 0}
                             onClick={() => onTogglePreview(key, t.track)}
                           />
-                          <a
-                            href={buildOpenUrl(preferredPlatform, t.track)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="icon-btn sm surface"
-                            aria-label={`Open in ${PLATFORMS[preferredPlatform].displayName}`}
-                          >
-                            <ExternalLink size={14} />
-                          </a>
+                          <div className="col flex-1" style={{ gap: 2 }}>
+                            <span className="small bold truncate">{t.track.title}</span>
+                            <span className="tiny muted truncate">{t.track.artist}</span>
+                          </div>
                         </div>
+                        <a
+                          href={buildOpenUrl(preferredPlatform, t.track)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="icon-btn sm"
+                          style={{ color: 'var(--text-tertiary)' }}
+                          aria-label={`Open in ${PLATFORMS[preferredPlatform].displayName}`}
+                        >
+                          <ExternalLink size={14} />
+                        </a>
                       </div>
                     );
                   })}
@@ -494,8 +482,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   const platLabel = PLATFORMS[item.sourceApp].shortLabel;
                   return (
                     <div key={key} className="setting-row" style={{ padding: '10px 12px' }}>
-                      <div className="row flex-1" style={{ gap: 11 }}>
-                        <CoverArt url={item.track.coverUrl} alt={item.track.title} size="md" />
+                      <div className="row flex-1" style={{ gap: 12 }}>
+                        <CoverPlayButton
+                          size="md"
+                          url={item.track.coverUrl}
+                          alt={item.track.title}
+                          isPlaying={isCurrent && previewState.isPlaying}
+                          isLoading={isCurrent && previewState.isLoading}
+                          progress={isCurrent ? previewState.progress : 0}
+                          onClick={() => onTogglePreview(key, item.track)}
+                        />
                         <div className="col flex-1" style={{ gap: 2 }}>
                           <span className="small bold truncate">{item.track.title}</span>
                           <span className="tiny muted truncate">{item.track.artist}</span>
@@ -504,24 +500,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           </span>
                         </div>
                       </div>
-                      <div className="row" style={{ gap: 6 }}>
-                        <PlayRingButton
-                          size="sm"
-                          isPlaying={isCurrent && previewState.isPlaying}
-                          isLoading={isCurrent && previewState.isLoading}
-                          progress={isCurrent ? previewState.progress : 0}
-                          onClick={() => onTogglePreview(key, item.track)}
-                        />
-                        <a
-                          href={buildOpenUrl(preferredPlatform, item.track)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="icon-btn sm surface"
-                          aria-label={`Open in ${PLATFORMS[preferredPlatform].displayName}`}
-                        >
-                          <ExternalLink size={14} />
-                        </a>
-                      </div>
+                      <a
+                        href={buildOpenUrl(preferredPlatform, item.track)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="icon-btn sm"
+                        style={{ color: 'var(--text-tertiary)' }}
+                        aria-label={`Open in ${PLATFORMS[preferredPlatform].displayName}`}
+                      >
+                        <ExternalLink size={14} />
+                      </a>
                     </div>
                   );
                 })}

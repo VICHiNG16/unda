@@ -1,7 +1,7 @@
 {
   "name": "01_spotify_normal_listen",
   "description": "Standard Spotify listen: debounce 2s before Playing, record listen at >= 50% duration (100s of 200s).",
-  "ownPackageName": "app.undertone",
+  "ownPackageName": "app.unda",
   "youtubeOptIn": false,
   "steps": [
     {

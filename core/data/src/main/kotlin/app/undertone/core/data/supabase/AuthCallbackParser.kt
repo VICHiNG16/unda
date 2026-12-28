@@ -13,7 +13,7 @@ sealed interface ParsedAuthInput {
 }
 
 object AuthCallbackParser {
-    const val REDIRECT_URL = "undertone://login-callback"
+    const val REDIRECT_URL = "unda://login-callback"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -25,6 +25,7 @@ object AuthCallbackParser {
 
         val looksLikeUrlOrParams = trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("unda://", ignoreCase = true) ||
             trimmed.startsWith("undertone://", ignoreCase = true) ||
             "access_token=" in trimmed ||
             "token_hash=" in trimmed ||

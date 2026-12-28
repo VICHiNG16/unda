@@ -378,7 +378,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
                   a.href = url;
-                  a.download = 'undertone-export.json';
+                  a.download = 'unda-export.json';
                   a.click();
                   URL.revokeObjectURL(url);
                   onNotify('JSON export downloaded.');

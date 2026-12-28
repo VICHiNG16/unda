@@ -1,8 +1,9 @@
-# Politică de confidențialitate (Undertone)
+# Privacy
 
-- **Vârsta minimă:** 16 ani (conform GDPR în România).
-- **Ce citim prin permisiunea „Acces la notificări”:** exclusiv sesiunile media active (`MediaSessionManager`: titlu, artist, album, durată, stare play/pauză, poziție) ale aplicațiilor de muzică permise. Funcția `onNotificationPosted` este goală intenționat — **nu citim mesaje, emailuri sau alte notificări**.
-- **Ce partajăm:** doar prietenilor acceptați, și doar când opțiunea de partajare este activă și modul fantomă este oprit.
-- **Retenție:** istoricul detaliat al ascultărilor se păstrează implicit 30 de zile (configurabil), apoi este agregat pe artist/zi.
-- **Drepturile tale (GDPR):** poți exporta datele (JSON) sau șterge definitiv contul oricând din **Setări → Date & GDPR**.
-- **Preview audio:** redările de 30s sunt cerute direct din API-urile publice Deezer sau Apple/iTunes; acestea sunt atribuite vizibil în UI.
+Unda (`app.unda`) is built for small friend circles with minimal data collection.
+
+- Notification access is used only to inspect active media sessions (`MediaSessionManager`: title, artist, album, duration, play/pause state, position) from allowed music players. `onNotificationPosted` is empty, so messages, emails, and other notifications are never read.
+- Listening status is shared only with accepted friends, and only while live sharing is enabled and incognito mode is off.
+- Detailed listening history is kept for 30 days by default. You can change retention to 14, 30, or 90 days in Settings.
+- You can export your data as JSON or permanently delete your account at any time from Settings.
+- 30-second audio previews are fetched directly from public Deezer or Apple/iTunes APIs when you tap play.

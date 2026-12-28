@@ -726,9 +726,9 @@ class FriendsRepositoryImpl(
     }.mapSocialError()
 
     override suspend fun createInviteLink(): Result<String> = runCatching {
-        val sb = client ?: return@runCatching "https://undertone.github.io/i/demo-invite"
+        val sb = client ?: return@runCatching "https://viching16.github.io/unda/i/demo-invite"
         val code = sb.postgrest.rpc("create_invite_link").decodeAs<String>()
-        "https://undertone.github.io/i/$code"
+        "https://viching16.github.io/unda/i/$code"
     }.mapSocialError()
 
     override suspend fun redeemInviteCode(code: String): Result<Unit> = runCatching {

@@ -1,20 +1,20 @@
-name: Potrivire greșită în catalog
-description: Raportează o melodie asociată greșit cu altă piesă/artist
+name: Wrong catalog match
+description: Report a track matched to the wrong song or artist
 labels: ["matching"]
 body:
   - type: input
     id: raw
     attributes:
-      label: Artist și titlu brut văzut în aplicație
+      label: Raw artist and title shown in Unda
     validations:
       required: true
   - type: input
     id: matched
     attributes:
-      label: Piesa greșită afișată în feed
+      label: Wrong track shown in the feed
     validations:
       required: true
   - type: input
     id: expected
     attributes:
-      label: Link corect (Deezer / Spotify / YouTube Music)
+      label: Correct link (Deezer, Spotify, or YouTube Music)

@@ -31,8 +31,16 @@ import { SettingsView } from './views/SettingsView';
 
 type TabRoute = 'feed' | 'friends' | 'profile' | 'settings';
 
+function buildWebBaseUrl(): string {
+  const cleanPath = window.location.pathname
+    .replace(/\/index\.html$/i, '')
+    .replace(/\/i\/[^?#]*$/i, '')
+    .replace(/\/+$/, '');
+  return `${window.location.origin}${cleanPath}`;
+}
+
 function parseInviteFromLocation(): string | null {
-  const pathMatch = window.location.pathname.match(/^\/i\/([^/]+)/i);
+  const pathMatch = window.location.pathname.match(/\/i\/([^/?#]+)/i);
   if (pathMatch?.[1]) return decodeURIComponent(pathMatch[1]);
   const hashMatch = window.location.hash.match(/^#\/i\/([^/?#]+)/i);
   if (hashMatch?.[1]) return decodeURIComponent(hashMatch[1]);
@@ -612,10 +620,10 @@ export function App() {
             }
           }}
           onCreateInviteLink={async () => {
-            if (isDemo || !supabase) return `${window.location.origin}/#/i/DEMO123`;
+            if (isDemo || !supabase) return `${buildWebBaseUrl()}/i/DEMO123`;
             const { data, error } = await supabase.rpc('create_invite_link');
             if (error || !data) throw new Error(mapAuthError(error));
-            return `${window.location.origin}/#/i/${data}`;
+            return `${buildWebBaseUrl()}/i/${data}`;
           }}
           onRedeemInviteCode={async (code) => {
             if (isDemo || !supabase || !sessionUserId) {
@@ -669,7 +677,7 @@ export function App() {
                 p_speed: 1.0,
                 p_state: 1,
                 p_source_app: 'other',
-                p_source_pkg: 'app.undertone.web',
+                p_source_pkg: 'app.unda.web',
                 p_device_id: deviceId,
                 p_device_seq: nextSeq,
               });

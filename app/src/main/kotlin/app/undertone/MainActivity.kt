@@ -18,7 +18,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -97,7 +96,6 @@ import app.undertone.core.model.DetectionLabSnapshot
 import app.undertone.core.player.PreviewPlayer
 import app.undertone.core.ui.UndertoneAccentMuted
 import app.undertone.core.ui.UndertoneBg
-import app.undertone.core.ui.UndertoneHairline
 import app.undertone.core.ui.UndertoneLabelStyle
 import app.undertone.core.ui.UndertoneMonoStyle
 import app.undertone.core.ui.UndertoneOnPrimary
@@ -484,8 +482,15 @@ class MainActivity : ComponentActivity() {
 
     private fun extractInviteCode(intent: Intent?): String? {
         val data = intent?.data ?: return null
-        if (data.host == "undertone.github.io" && data.path?.startsWith("/i/") == true) {
-            return data.path?.removePrefix("/i/")?.trim('/')?.takeIf { it.isNotBlank() }
+        val path = data.path.orEmpty()
+        if (data.scheme == "unda" && data.host == "invite") {
+            return path.trim('/').takeIf { it.isNotBlank() }
+        }
+        if (data.host == "viching16.github.io" && path.startsWith("/unda/i/")) {
+            return path.removePrefix("/unda/i/").trim('/').takeIf { it.isNotBlank() }
+        }
+        if ((data.host == "unda.github.io" || data.host == "undertone.github.io") && path.startsWith("/i/")) {
+            return path.removePrefix("/i/").trim('/').takeIf { it.isNotBlank() }
         }
         return null
     }
@@ -528,7 +533,7 @@ private fun UndertoneFloatingPillDock(
             shadowElevation = 14.dp,
             shape = RoundedCornerShape(UndertoneRadius.Pill),
             color = UndertoneSurface,
-            border = BorderStroke(1.dp, UndertoneHairline),
+            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.05f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(60.dp),
@@ -553,12 +558,7 @@ private fun UndertoneFloatingPillDock(
                         .fillMaxHeight()
                         .graphicsLayer { alpha = pillAlpha }
                         .clip(RoundedCornerShape(UndertoneRadius.Pill))
-                        .background(UndertoneAccentMuted)
-                        .border(
-                            width = 1.dp,
-                            color = UndertonePrimary.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(UndertoneRadius.Pill),
-                        ),
+                        .background(UndertoneAccentMuted),
                 )
 
                 Row(

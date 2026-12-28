@@ -1,11 +1,19 @@
-# Cum contribui la Undertone
+# Contributing
 
-1. Fork & branch nou de pe `main`.
-2. Dacă ai descoperit o aplicație de muzică cu detecție ciudată:
-   - Deschide **Detection Lab** în aplicație.
-   - Redă piesa / fă skip / pune pauză.
-   - Apasă butonul **Share** (export fixture JSON) și adaugă fișierul în `fixtures/metadata-corpus/` sau atașează-l într-un issue **Detecție greșită**.
-3. Rulează testele înainte de PR:
-   - `node --experimental-strip-types supabase/functions/_shared/matching.test.ts`
-   - `./gradlew :core:domain:jvmTest testFossDebugUnitTest testPlayDebugUnitTest lintFossDebug`
-4. Respectă regula `foss`: nicio dependență proprietară Google/Firebase în modulele comune sau în flavor-ul `foss`.
+Fork the repo and branch from `main`.
+
+If a music player behaves oddly with track detection:
+
+1. Open Audio diagnostics in Unda (`app.unda`).
+2. Play, skip, and pause a track in that player.
+3. Tap Share to export the JSON fixture and attach it to a wrong detection issue or place it in `fixtures/metadata-corpus/`.
+
+Before opening a pull request, run:
+
+```
+deno test --allow-read supabase/functions/_shared/matching.test.ts
+./gradlew :core:domain:jvmTest testFossDebugUnitTest testPlayDebugUnitTest lintFossDebug
+cd web && npm ci && npm run build
+```
+
+Keep the `foss` flavor free of proprietary Google or Firebase libraries.

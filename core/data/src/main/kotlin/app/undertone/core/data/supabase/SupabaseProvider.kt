@@ -61,7 +61,7 @@ object SupabaseProvider {
             )
         }
         result.exceptionOrNull()?.let { err ->
-            System.err.println("Undertone Supabase init failed: ${err::class.java.name}: ${err.message}")
+            System.err.println("Unda Supabase init failed: ${err::class.java.name}: ${err.message}")
         }
         return SupabaseClientHolder(result.getOrNull())
     }
@@ -95,7 +95,7 @@ object SupabaseProvider {
                 this.sessionManager = resolvedSessionManager
                 this.codeVerifierCache = resolvedCodeVerifierCache
                 this.enableLifecycleCallbacks = enableLifecycleCallbacks
-                this.scheme = "undertone"
+                this.scheme = "unda"
                 this.host = "login-callback"
             }
             install(Postgrest)

@@ -7,7 +7,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,7 +34,6 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -83,8 +81,6 @@ import app.undertone.core.ui.UndertoneBg
 import app.undertone.core.ui.UndertoneDisplayStyle
 import app.undertone.core.ui.UndertoneError
 import app.undertone.core.ui.UndertoneErrorMuted
-import app.undertone.core.ui.UndertoneHairline
-import app.undertone.core.ui.UndertoneHairlineStrong
 import app.undertone.core.ui.UndertoneHeader
 import app.undertone.core.ui.UndertoneLabelStyle
 import app.undertone.core.ui.UndertoneMonoStyle
@@ -189,7 +185,7 @@ fun OnboardingScreen(
             when (step) {
                 1 -> UndertoneHeader(
                     title = "Sign in",
-                    subtitle = "undertone account",
+                    subtitle = "unda account",
                     onBack = if (startAtAuth) onBack else {
                         {
                             statusMessage = null
@@ -236,7 +232,7 @@ fun OnboardingScreen(
                         UndertoneMark(size = 54.dp)
                         Column {
                             Text(
-                                text = "undertone",
+                                text = "unda",
                                 style = UndertoneDisplayStyle.copy(
                                     color = UndertoneTextPrimary,
                                     fontSize = 18.sp,
@@ -280,13 +276,10 @@ fun OnboardingScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(UndertoneRadius.Card))
-                            .background(UndertoneSurface)
-                            .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card)),
+                            .background(UndertoneSurface),
                     ) {
                         WelcomeSpecRow("01", "Cross-platform", "No matter which player everyone uses.")
-                        HorizontalDivider(thickness = 1.dp, color = UndertoneHairline, modifier = Modifier.padding(horizontal = 16.dp))
                         WelcomeSpecRow("02", "Zero noise", "No algorithmic feed, no ads.")
-                        HorizontalDivider(thickness = 1.dp, color = UndertoneHairline, modifier = Modifier.padding(horizontal = 16.dp))
                         WelcomeSpecRow("03", "Private control", "Incognito mode and media-metadata-only access.")
                     }
 
@@ -320,7 +313,6 @@ fun OnboardingScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(UndertoneRadius.Card))
                                 .background(UndertoneSurface)
-                                .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card))
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -356,7 +348,6 @@ fun OnboardingScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(UndertoneRadius.Card))
                                 .background(UndertoneSurface)
-                                .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card))
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
@@ -474,14 +465,12 @@ fun OnboardingScreen(
                         // Subtle divider + Google Sign-In
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.Center,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 2.dp),
                         ) {
-                            HorizontalDivider(modifier = Modifier.weight(1f), thickness = 1.dp, color = UndertoneHairline)
                             Text("or", style = UndertoneMonoStyle.copy(color = UndertoneTextTertiary, fontSize = 10.sp))
-                            HorizontalDivider(modifier = Modifier.weight(1f), thickness = 1.dp, color = UndertoneHairline)
                         }
 
                         SecondaryActionButton(
@@ -526,8 +515,7 @@ fun OnboardingScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(UndertoneRadius.Card))
-                                .background(UndertoneSurface)
-                                .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card)),
+                                .background(UndertoneSurface),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -559,7 +547,6 @@ fun OnboardingScreen(
                                         .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    HorizontalDivider(thickness = 1.dp, color = UndertoneHairline)
                                     Text(
                                         text = "Get a direct sign-in link or paste an existing OTP code.",
                                         style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextTertiary),
@@ -699,7 +686,7 @@ fun OnboardingScreen(
                         ),
                     )
                     Text(
-                        text = "Undertone uses Notification Access exclusively to detect the active track inside music players.",
+                        text = "Unda uses Notification Access exclusively to detect the active track inside music players.",
                         style = MaterialTheme.typography.bodyMedium.copy(color = UndertoneTextSecondary),
                     )
 
@@ -708,13 +695,13 @@ fun OnboardingScreen(
                             index = "01",
                             title = "Music metadata only",
                             detail = "Track title, artist, album, duration, and play/pause state.",
-                            showDivider = true,
+                            showDivider = false,
                         )
                         DisclosureRow(
                             index = "02",
                             title = "No messages or personal notifications",
                             detail = "Emails, texts, and all other notifications are ignored.",
-                            showDivider = true,
+                            showDivider = false,
                         )
                         DisclosureRow(
                             index = "03",
@@ -760,11 +747,6 @@ fun OnboardingScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(UndertoneRadius.Card))
                             .background(if (hasAccess) UndertoneAccentMuted else UndertoneWarningMuted)
-                            .border(
-                                1.dp,
-                                if (hasAccess) UndertonePrimary.copy(alpha = 0.35f) else UndertoneWarning.copy(alpha = 0.35f),
-                                RoundedCornerShape(UndertoneRadius.Card),
-                            )
                             .padding(16.dp),
                     ) {
                         Box(
@@ -772,12 +754,7 @@ fun OnboardingScreen(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(UndertoneSurface)
-                                .border(
-                                    1.dp,
-                                    if (hasAccess) UndertonePrimary else UndertoneWarning,
-                                    CircleShape,
-                                ),
+                                .background(UndertoneSurface),
                         ) {
                             if (hasAccess) {
                                 Icon(
@@ -799,7 +776,7 @@ fun OnboardingScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (hasAccess) "Detection is ready" else "Enable Undertone in settings",
+                                text = if (hasAccess) "Detection is ready" else "Enable Unda in settings",
                                 style = MaterialTheme.typography.titleSmall.copy(
                                     color = UndertoneTextPrimary,
                                     fontWeight = FontWeight.Medium,
@@ -833,7 +810,7 @@ fun OnboardingScreen(
                     }
 
                     PrimaryActionButton(
-                        label = "Enter Undertone",
+                        label = "Enter Unda",
                         onClick = {
                             scope.launch {
                                 settingsRepository.setOnboardingCompleted(true)
@@ -869,8 +846,7 @@ private fun UndertoneMark(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(UndertoneRadius.Card))
-            .background(UndertoneSurface)
-            .border(1.dp, UndertoneHairlineStrong, RoundedCornerShape(UndertoneRadius.Card)),
+            .background(UndertoneSurface),
     ) {
         Canvas(modifier = Modifier.size(size * 0.72f)) {
             val w = this.size.width
@@ -993,11 +969,7 @@ private fun DisclosureRow(
             }
         }
         if (showDivider) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = UndertoneHairline,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+            Spacer(Modifier.height(0.dp))
         }
     }
 }
@@ -1017,14 +989,14 @@ private fun AuthInputField(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val borderColor by animateColorAsState(
+    val fieldBg by animateColorAsState(
         targetValue = when {
-            isError -> UndertoneError
-            focused -> UndertoneHairlineStrong
-            else -> UndertoneHairline
+            isError -> UndertoneErrorMuted
+            focused -> UndertoneSurfaceHigh
+            else -> UndertoneBg
         },
         animationSpec = tween(durationMillis = 140),
-        label = "auth_field_border",
+        label = "auth_field_bg",
     )
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -1046,8 +1018,7 @@ private fun AuthInputField(
                 .fillMaxWidth()
                 .heightIn(min = 46.dp)
                 .clip(RoundedCornerShape(UndertoneRadius.Control))
-                .background(UndertoneBg)
-                .border(1.dp, borderColor, RoundedCornerShape(UndertoneRadius.Control))
+                .background(fieldBg)
                 .padding(horizontal = 14.dp, vertical = 11.dp),
         ) {
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -1101,11 +1072,6 @@ private fun StatusBanner(
             .fillMaxWidth()
             .clip(RoundedCornerShape(UndertoneRadius.Control))
             .background(if (isError) UndertoneErrorMuted else UndertoneAccentMuted)
-            .border(
-                1.dp,
-                if (isError) UndertoneError.copy(alpha = 0.4f) else UndertonePrimary.copy(alpha = 0.35f),
-                RoundedCornerShape(UndertoneRadius.Control),
-            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Text(
@@ -1174,12 +1140,7 @@ private fun SecondaryActionButton(
             .fillMaxWidth()
             .heightIn(min = 46.dp)
             .clip(RoundedCornerShape(UndertoneRadius.Pill))
-            .background(UndertoneSurface)
-            .border(
-                1.dp,
-                if (enabled) UndertoneHairlineStrong else UndertoneHairline,
-                RoundedCornerShape(UndertoneRadius.Pill),
-            )
+            .background(UndertoneSurfaceHigh)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 11.dp),
     ) {

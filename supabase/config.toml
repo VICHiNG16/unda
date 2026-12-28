@@ -1,4 +1,4 @@
-project_id = "undertone"
+project_id = "unda"
 
 [api]
 enabled = true
@@ -13,7 +13,7 @@ major_version = 15
 
 [auth]
 enabled = true
-site_url = "https://undertone.github.io"
+site_url = "https://viching16.github.io/unda"
 enable_signup = true
 
 [auth.email]

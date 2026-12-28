@@ -17,7 +17,7 @@ jobs:
           DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
         run: |
-          pg_dump "$DB_URL" --format=custom --no-owner | age -r "$AGE_RECIPIENT" -o "undertone-$(date +%F).dump.age"
+          pg_dump "$DB_URL" --format=custom --no-owner | age -r "$AGE_RECIPIENT" -o "unda-$(date +%F).dump.age"
       - name: Upload encrypted backup artifact
         uses: actions/upload-artifact@v4
         with:

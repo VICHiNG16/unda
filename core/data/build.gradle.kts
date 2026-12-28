@@ -15,8 +15,10 @@ val localProps = Properties().apply {
     }
 }
 
-val supabaseUrl = localProps.getProperty("SUPABASE_URL", "").trim()
-val supabaseKey = localProps.getProperty("SUPABASE_PUBLISHABLE_KEY", "").trim()
+val supabaseUrl = (System.getenv("SUPABASE_URL")?.takeIf { it.isNotBlank() }
+    ?: localProps.getProperty("SUPABASE_URL", "")).trim()
+val supabaseKey = (System.getenv("SUPABASE_PUBLISHABLE_KEY")?.takeIf { it.isNotBlank() }
+    ?: localProps.getProperty("SUPABASE_PUBLISHABLE_KEY", "")).trim()
 
 android {
     namespace = "app.undertone.core.data"

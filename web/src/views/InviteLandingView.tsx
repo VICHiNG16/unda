@@ -50,7 +50,7 @@ export const InviteLandingView: React.FC<InviteLandingViewProps> = ({
         <span className="badge accent">FRIEND INVITE</span>
         <div className="col" style={{ gap: 6 }}>
           <h2 className="display-title" style={{ fontSize: 22 }}>
-            You were invited to Undertone
+            You were invited to Unda
           </h2>
           <p className="small muted" style={{ margin: 0, lineHeight: 1.55 }}>
             Accept to see what your friends are playing in real time across Spotify, YT Music, Apple Music, or Deezer.
@@ -94,7 +94,14 @@ export const InviteLandingView: React.FC<InviteLandingViewProps> = ({
           )}
 
           <a
-            href="https://github.com/undertone-app/undertone/releases"
+            href={`unda://invite/${encodeURIComponent(code)}`}
+            className="btn btn-secondary btn-full"
+          >
+            Open in Android app
+          </a>
+
+          <a
+            href="https://github.com/VICHiNG16/unda/releases/latest"
             target="_blank"
             rel="noreferrer"
             className="btn btn-outline btn-full"

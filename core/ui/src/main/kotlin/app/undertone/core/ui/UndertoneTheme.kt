@@ -32,8 +32,8 @@ val UndertoneTextSecondary = Color(0xFF8A8F99)
 
 // Extended hairline & tone tokens
 val UndertoneSurfaceHighest = Color(0xFF2A2E35)
-val UndertoneHairline = Color(0xFF25282E)
-val UndertoneHairlineStrong = Color(0xFF343842)
+val UndertoneHairline = Color(0xFF1D2026)
+val UndertoneHairlineStrong = Color(0xFF282C34)
 val UndertoneAccentMuted = Color(0xFF1E2A24)
 val UndertoneOnPrimary = Color(0xFF0E1712)
 val UndertoneWarningMuted = Color(0xFF262015)

@@ -412,7 +412,6 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                         padding: '8px 12px',
                         borderRadius: 'var(--radius-control)',
                         background: 'var(--bg)',
-                        border: '1px solid var(--hairline)',
                       }}
                     >
                       {inviteUrl}
@@ -428,7 +427,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           className="btn btn-outline flex-1"
                           onClick={() =>
                             navigator
-                              .share({ title: 'Undertone', text: 'Join me on Undertone:', url: inviteUrl })
+                              .share({ title: 'Unda', text: 'Join me on Unda:', url: inviteUrl })
                               .catch(() => {})
                           }
                         >

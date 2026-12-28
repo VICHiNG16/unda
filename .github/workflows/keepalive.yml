@@ -2,7 +2,7 @@ name: Supabase Keepalive
 
 on:
   schedule:
-    - cron: "0 8 * * 1" # Every Monday to prevent free-tier 7-day inactivity pause
+    - cron: "0 8 * * 1,4" # Twice a week to prevent free-tier 7-day inactivity pause
   workflow_dispatch:
 
 jobs:

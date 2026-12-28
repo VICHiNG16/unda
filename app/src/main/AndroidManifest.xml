@@ -7,7 +7,7 @@
         android:name=".UndertoneApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="Undertone"
+        android:label="Unda"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
@@ -29,6 +29,12 @@
                 <data
                     android:host="login-callback"
                     android:scheme="undertone" />
+                <data
+                    android:host="login-callback"
+                    android:scheme="unda" />
+                <data
+                    android:host="invite"
+                    android:scheme="unda" />
             </intent-filter>
 
             <!-- Verified App Link for invite codes (assetlinks.json hosted on GitHub Pages) -->
@@ -37,7 +43,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
+                    android:host="viching16.github.io"
+                    android:pathPrefix="/unda/i/"
+                    android:scheme="https" />
+                <data
                     android:host="undertone.github.io"
+                    android:pathPrefix="/i/"
+                    android:scheme="https" />
+                <data
+                    android:host="unda.github.io"
                     android:pathPrefix="/i/"
                     android:scheme="https" />
             </intent-filter>
@@ -47,7 +61,7 @@
         <service
             android:name="app.undertone.core.detection.MediaListenerService"
             android:exported="true"
-            android:label="Undertone Media Session"
+            android:label="Unda Media Session"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

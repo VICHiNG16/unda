@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Unda</title>
+    <script>
+      (function () {
+        var m = window.location.pathname.match(/^(.*?)\/i\/([^/?#]+)/i);
+        if (m && m[2]) {
+          window.location.replace((m[1] || '') + '/#/i/' + encodeURIComponent(decodeURIComponent(m[2])));
+        } else {
+          window.location.replace('/unda/');
+        }
+      })();
+    </script>
+  </head>
+  <body style="background:#101113;color:#edeff2;font-family:sans-serif"></body>
+</html>

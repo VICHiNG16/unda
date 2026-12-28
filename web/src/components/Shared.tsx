@@ -30,7 +30,7 @@ export function formatMmSs(ms: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-/** Stitch Onda BrandLogo: obsidian disc, alabaster open cue ring, sage dot + asymmetric waveform bars. */
+/** Stitch Onda BrandLogo: borderless graphite plate, alabaster open cue ring, sage dot + bars. */
 export const BrandLogo: React.FC<{ size?: number }> = ({ size = 32 }) => (
   <svg
     width={size}
@@ -41,7 +41,7 @@ export const BrandLogo: React.FC<{ size?: number }> = ({ size = 32 }) => (
     aria-hidden="true"
     style={{ flexShrink: 0, display: 'block' }}
   >
-    <rect x="0.5" y="0.5" width="59" height="59" rx="16" fill="#181A1E" stroke="#25282E" />
+    <rect x="0" y="0" width="60" height="60" rx="16" fill="#181A1E" />
     <path
       d="M 48.8 23.2 A 20 20 0 1 1 36.8 11.2"
       stroke="#EDEFF2"
@@ -96,52 +96,76 @@ export const CoverArt: React.FC<{
   );
 };
 
-export const PlayRingButton: React.FC<{
+/** Tappable album artwork with translucent corner Play/Pause badge + SVG sage progress border. */
+export const CoverPlayButton: React.FC<{
+  url?: string | null;
+  alt: string;
+  size?: 'md' | 'lg' | 'focus';
   isPlaying: boolean;
   isLoading: boolean;
   progress: number;
-  size?: 'sm' | 'md';
   onClick: (e: React.MouseEvent) => void;
-  ariaLabel?: string;
-}> = ({ isPlaying, isLoading, progress, size = 'md', onClick, ariaLabel }) => {
-  const dim = size === 'sm' ? 36 : 40;
-  const r = size === 'sm' ? 16.5 : 18.5;
-  const c = 2 * Math.PI * r;
-  const offset = c * (1 - Math.max(0, Math.min(1, progress)));
+}> = ({ url, alt, size = 'lg', isPlaying, isLoading, progress, onClick }) => {
+  const clamped = Math.max(0, Math.min(1, progress));
+  const rx = size === 'focus' ? 19 : size === 'md' ? 11 : 15;
+  const viewBoxSize = size === 'focus' ? 200 : size === 'md' ? 46 : 62;
+  const inset = 1.5;
+  const rectDim = viewBoxSize - inset * 2;
+  const ringRadius = size === 'focus' ? 11 : rx;
 
   return (
-    <div className={`play-ring ${size === 'sm' ? 'sm' : ''} ${isPlaying ? 'playing' : ''}`}>
+    <button
+      type="button"
+      className={`cover-play-btn ${size === 'md' ? 'md' : size === 'focus' ? 'focus' : ''}`}
+      onClick={onClick}
+      aria-label={isPlaying ? `Pause ${alt} preview` : `Play ${alt} preview`}
+    >
+      <CoverArt url={url} alt={alt} size={size} />
       {isPlaying && (
-        <svg className="ring-svg" viewBox={`0 0 ${dim} ${dim}`}>
-          <circle cx={dim / 2} cy={dim / 2} r={r} fill="none" stroke="#343842" strokeWidth="2" />
-          <circle
-            cx={dim / 2}
-            cy={dim / 2}
-            r={r}
+        <svg
+          className="cover-progress-svg"
+          viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <rect
+            x={inset}
+            y={inset}
+            width={rectDim}
+            height={rectDim}
+            rx={ringRadius}
+            ry={ringRadius}
+            fill="none"
+            stroke="rgba(156, 199, 176, 0.2)"
+            strokeWidth={size === 'focus' ? 1.5 : 2}
+          />
+          <rect
+            x={inset}
+            y={inset}
+            width={rectDim}
+            height={rectDim}
+            rx={ringRadius}
+            ry={ringRadius}
             fill="none"
             stroke="#9CC7B0"
-            strokeWidth="2"
-            strokeDasharray={c}
-            strokeDashoffset={offset}
+            strokeWidth={size === 'focus' ? 1.5 : 2}
+            pathLength={100}
+            strokeDasharray={100}
+            strokeDashoffset={100 * (1 - clamped)}
             strokeLinecap="round"
           />
         </svg>
       )}
-      <button
-        type="button"
-        className={`icon-btn ${isPlaying ? 'active' : ''}`}
-        onClick={onClick}
-        aria-label={ariaLabel ?? (isPlaying ? 'Pause preview' : 'Play preview')}
-      >
+      <span className={`cover-play-badge ${size === 'focus' ? 'lg' : ''} ${isPlaying ? 'playing' : ''}`}>
         {isLoading ? (
-          <Loader2 size={size === 'sm' ? 14 : 15} className="spin" />
+          <Loader2 size={size === 'focus' ? 18 : 11} className="spin" />
         ) : isPlaying ? (
-          <Pause size={size === 'sm' ? 14 : 15} />
+          <Pause size={size === 'focus' ? 18 : 11} />
         ) : (
-          <Play size={size === 'sm' ? 14 : 15} style={{ marginLeft: 1.5 }} />
+          <Play size={size === 'focus' ? 18 : 11} style={{ marginLeft: 1 }} />
         )}
-      </button>
-    </div>
+      </span>
+    </button>
   );
 };
 
@@ -246,57 +270,91 @@ export const TrackFeedCard: React.FC<{
             {(item.displayName || item.username).slice(0, 1).toUpperCase()}
           </div>
           <span className="small semibold truncate">{item.displayName || item.username}</span>
-          {isLive && (
-            <span className="badge accent">
-              <LiveSignalBars animating color="var(--primary)" height={8} />
-              LIVE
-            </span>
-          )}
-          {isPaused && <span className="badge warn">PAUSED</span>}
+          {isLive && <LiveSignalBars animating color="var(--primary)" height={9} />}
+          {isPaused && <span className="status-dot warn" style={{ width: 5, height: 5 }} aria-label="Paused" />}
         </div>
-        <span className="mono-meta tertiary" style={{ fontSize: 10.5, flexShrink: 0 }}>
-          {plat.shortLabel.toUpperCase()}
-          {isLive && songProgress !== null
-            ? ` · ${formatMmSs(elapsedMs)}`
-            : !isLive
-            ? ` · ${item.relativeTimeLabel}`
-            : ''}
-        </span>
+        <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+          <span className="mono-meta tertiary" style={{ fontSize: 10.5 }}>
+            {plat.shortLabel.toUpperCase()}
+            {isLive && songProgress !== null
+              ? ` · ${formatMmSs(elapsedMs)}`
+              : !isLive
+              ? ` · ${item.relativeTimeLabel}`
+              : ''}
+          </span>
+          {canReport && (
+            <button
+              type="button"
+              className="report-icon-btn"
+              title="Report wrong match"
+              aria-label="Report wrong match"
+              onClick={(e) => {
+                e.stopPropagation();
+                onReportWrongMatch?.();
+              }}
+            >
+              <Flag size={11} />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="row" style={{ gap: 12 }}>
-        <CoverArt url={item.track.coverUrl} alt={item.track.title} />
+        <CoverPlayButton
+          url={item.track.coverUrl}
+          alt={item.track.title}
+          size="lg"
+          isPlaying={isCurrent && previewState.isPlaying}
+          isLoading={isCurrent && previewState.isLoading}
+          progress={isCurrent ? previewState.progress : 0}
+          onClick={(e) => {
+            e.stopPropagation();
+            onTogglePreview();
+          }}
+        />
         <div className="col flex-1" style={{ gap: 2 }}>
-          <div className="bold truncate" style={{ fontSize: 16, letterSpacing: '-0.01em' }}>
+          <div className="bold truncate" style={{ fontSize: 15.5, letterSpacing: '-0.01em' }}>
             {item.track.title}
           </div>
           <div className="small muted truncate">{item.track.artist}</div>
           {isCurrent && (previewState.isPlaying || previewState.isLoading) && previewState.providerLabel && (
-            <div className="mono-label" style={{ color: 'var(--primary)', fontSize: 10, marginTop: 2 }}>
-              PREVIEW · {previewState.providerLabel}
+            <div className="mono-label" style={{ color: 'var(--primary)', fontSize: 9.5, marginTop: 1 }}>
+              preview · {previewState.providerLabel}
             </div>
           )}
         </div>
 
-        <div className="row" style={{ gap: 6 }}>
-          <PlayRingButton
-            isPlaying={isCurrent && previewState.isPlaying}
-            isLoading={isCurrent && previewState.isLoading}
-            progress={isCurrent ? previewState.progress : 0}
-            onClick={(e) => {
-              e.stopPropagation();
-              onTogglePreview();
-            }}
-          />
+        <div className="row" style={{ gap: 2, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+          {onToggleVibe ? (
+            <button
+              type="button"
+              className={`resonate-btn ${reactedByMe ? 'active' : ''}`}
+              onClick={() => onToggleVibe(RESONATE_WIRE_KEY)}
+              aria-pressed={reactedByMe}
+              aria-label={reactedByMe ? 'Remove resonance' : 'Resonate with this track'}
+              title={senderNames.length ? `From: ${senderNames.join(', ')}` : 'Resonate'}
+            >
+              <Activity size={13} strokeWidth={2} />
+              {totalReactions > 0 && <span className="resonate-count">{totalReactions}</span>}
+            </button>
+          ) : isOwnCard && totalReactions > 0 ? (
+            <span
+              className="resonate-readonly"
+              title={senderNames.length ? `From: ${senderNames.join(', ')}` : undefined}
+            >
+              <Activity size={12} strokeWidth={2} />
+              <span className="resonate-count">{totalReactions}</span>
+            </span>
+          ) : null}
 
           <a
             href={buildOpenUrl(preferredPlatform, item.track)}
             target="_blank"
             rel="noreferrer"
-            className="icon-btn surface"
+            className="icon-btn sm"
+            style={{ color: 'var(--text-tertiary)' }}
             title={`Open in ${prefPlat.displayName}`}
             aria-label={`Open in ${prefPlat.displayName}`}
-            onClick={(e) => e.stopPropagation()}
           >
             <ExternalLink size={15} />
           </a>
@@ -306,48 +364,6 @@ export const TrackFeedCard: React.FC<{
       {songProgress !== null && (
         <div className="progress-track">
           <div className="progress-fill" style={{ width: `${songProgress * 100}%` }} />
-        </div>
-      )}
-
-      {(onToggleVibe || (isOwnCard && totalReactions > 0) || canReport) && (
-        <div className="card-footer" onClick={(e) => e.stopPropagation()}>
-          <div>
-            {onToggleVibe ? (
-              <button
-                type="button"
-                className={`resonate-btn ${reactedByMe ? 'active' : ''}`}
-                onClick={() => onToggleVibe(RESONATE_WIRE_KEY)}
-                aria-pressed={reactedByMe}
-                aria-label={reactedByMe ? 'Remove resonance' : 'Resonate with this track'}
-                title={senderNames.length ? `From: ${senderNames.join(', ')}` : 'Send a resonance'}
-              >
-                <Activity size={12} strokeWidth={2} />
-                <span>{reactedByMe ? 'Resonated' : 'Resonate'}</span>
-                {totalReactions > 0 && <span className="resonate-count">{totalReactions}</span>}
-              </button>
-            ) : totalReactions > 0 ? (
-              <span
-                className="resonate-readonly"
-                title={senderNames.length ? `From: ${senderNames.join(', ')}` : undefined}
-              >
-                <Activity size={11} strokeWidth={2} />
-                <span>
-                  {totalReactions} {totalReactions === 1 ? 'resonance' : 'resonances'}
-                </span>
-              </span>
-            ) : null}
-          </div>
-
-          {canReport && (
-            <button
-              type="button"
-              className="report-link"
-              onClick={onReportWrongMatch}
-            >
-              <Flag size={11} />
-              <span>Report</span>
-            </button>
-          )}
         </div>
       )}
     </article>

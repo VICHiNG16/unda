@@ -9,10 +9,9 @@ import {
   UserPlus,
 } from 'lucide-react';
 import {
-  CoverArt,
+  CoverPlayButton,
   formatMmSs,
   LiveSignalBars,
-  PlayRingButton,
   RESONATE_WIRE_KEY,
   TrackFeedCard,
 } from '../components/Shared';
@@ -108,7 +107,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
     <>
       <header className="top-bar">
         <div>
-          <h1 className="brand-heading">undertone</h1>
+          <h1 className="brand-heading">unda</h1>
           {isDemo ? (
             <div className="top-bar-sub muted">
               <span className="status-dot warn" />
@@ -188,7 +187,6 @@ export const FeedView: React.FC<FeedViewProps> = ({
                     style={{
                       background: 'rgba(229,184,105,0.16)',
                       color: 'var(--warning)',
-                      border: '1px solid rgba(229,184,105,0.35)',
                     }}
                     onClick={onStopIncognito}
                   >
@@ -294,7 +292,15 @@ export const FeedView: React.FC<FeedViewProps> = ({
                     <span className="mono-label tertiary">{plat.shortLabel}</span>
                   </div>
 
-                  <CoverArt url={item.track.coverUrl} alt={item.track.title} size="focus" />
+                  <CoverPlayButton
+                    url={item.track.coverUrl}
+                    alt={item.track.title}
+                    size="focus"
+                    isPlaying={isCurrent && previewState.isPlaying}
+                    isLoading={isCurrent && previewState.isLoading}
+                    progress={isCurrent ? previewState.progress : 0}
+                    onClick={() => onTogglePreview(key, item)}
+                  />
 
                   <div className="row-between" style={{ alignItems: 'flex-start', gap: 12 }}>
                     <div className="col flex-1" style={{ gap: 3 }}>
@@ -303,24 +309,18 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         {item.track.artist}
                       </div>
                     </div>
-                    <div className="row" style={{ gap: 8, flexShrink: 0, paddingTop: 2 }}>
-                      <PlayRingButton
-                        isPlaying={isCurrent && previewState.isPlaying}
-                        isLoading={isCurrent && previewState.isLoading}
-                        progress={isCurrent ? previewState.progress : 0}
-                        onClick={() => onTogglePreview(key, item)}
-                      />
-                      <button
-                        type="button"
-                        className={`icon-btn bordered ${reactedByMe ? 'active' : ''}`}
-                        onClick={() => onToggleVibe(item, RESONATE_WIRE_KEY)}
-                        aria-pressed={reactedByMe}
-                        aria-label={reactedByMe ? 'Remove resonance' : 'Resonate with track'}
-                        title={totalReactions > 0 ? `${totalReactions} resonances` : 'Resonate'}
-                      >
-                        <Activity size={16} />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      className={`resonate-btn ${reactedByMe ? 'active' : ''}`}
+                      style={{ marginTop: 2 }}
+                      onClick={() => onToggleVibe(item, RESONATE_WIRE_KEY)}
+                      aria-pressed={reactedByMe}
+                      aria-label={reactedByMe ? 'Remove resonance' : 'Resonate with track'}
+                      title={totalReactions > 0 ? `${totalReactions} resonances` : 'Resonate'}
+                    >
+                      <Activity size={16} />
+                      {totalReactions > 0 && <span className="resonate-count">{totalReactions}</span>}
+                    </button>
                   </div>
 
                   {isLive && durationMs && (
@@ -351,12 +351,12 @@ export const FeedView: React.FC<FeedViewProps> = ({
         ) : (
           <>
             {items.length > 0 && (
-              <div className="segmented" role="tablist" aria-label="Filter feed">
+              <div className="flux-filter-row" role="tablist" aria-label="Filter feed">
                 <button
                   type="button"
                   role="tab"
                   aria-selected={filter === 'all'}
-                  className={filter === 'all' ? 'active' : ''}
+                  className={`filter-pill ${filter === 'all' ? 'active' : ''}`}
                   onClick={() => setFilter('all')}
                 >
                   <span>All</span>
@@ -366,7 +366,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                   type="button"
                   role="tab"
                   aria-selected={filter === 'live'}
-                  className={filter === 'live' ? 'active accent' : ''}
+                  className={`filter-pill ${filter === 'live' ? 'active accent' : ''}`}
                   onClick={() => setFilter('live')}
                 >
                   {filter === 'live' && <LiveSignalBars animating color="var(--primary)" height={9} />}

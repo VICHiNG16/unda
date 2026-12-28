@@ -1,7 +1,7 @@
 {
   "name": "09_youtube_excluded_by_default",
   "description": "Main YouTube video app is excluded by default when youtubeOptIn is false.",
-  "ownPackageName": "app.undertone",
+  "ownPackageName": "app.unda",
   "youtubeOptIn": false,
   "steps": [
     {

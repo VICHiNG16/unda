@@ -9,10 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,7 +50,6 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -74,11 +71,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -106,15 +108,12 @@ import app.undertone.core.ui.UndertoneCircleIconButton
 import app.undertone.core.ui.UndertoneDisplayStyle
 import app.undertone.core.ui.UndertoneError
 import app.undertone.core.ui.UndertoneErrorMuted
-import app.undertone.core.ui.UndertoneHairline
-import app.undertone.core.ui.UndertoneHairlineStrong
 import app.undertone.core.ui.UndertoneLabelStyle
 import app.undertone.core.ui.UndertoneModal
 import app.undertone.core.ui.UndertoneMonoStyle
 import app.undertone.core.ui.UndertoneOnPrimary
 import app.undertone.core.ui.UndertonePrimary
 import app.undertone.core.ui.UndertoneRadius
-import app.undertone.core.ui.UndertoneSegmentedBar
 import app.undertone.core.ui.UndertoneSpacing
 import app.undertone.core.ui.UndertoneSurface
 import app.undertone.core.ui.UndertoneSurfaceHigh
@@ -438,7 +437,6 @@ fun FeedScreen(
                                         message = msg,
                                         accentColor = UndertonePrimary,
                                         backgroundColor = UndertoneAccentMuted,
-                                        borderColor = UndertonePrimary.copy(alpha = 0.35f),
                                         onDismiss = { infoMessage = null },
                                     )
                                 }
@@ -451,7 +449,6 @@ fun FeedScreen(
                                         message = msg,
                                         accentColor = UndertoneError,
                                         backgroundColor = UndertoneErrorMuted,
-                                        borderColor = UndertoneError.copy(alpha = 0.4f),
                                         onDismiss = { errorMessage = null },
                                     )
                                 }
@@ -464,25 +461,36 @@ fun FeedScreen(
                                         message = msg,
                                         accentColor = UndertoneWarning,
                                         backgroundColor = UndertoneWarningMuted,
-                                        borderColor = UndertoneWarning.copy(alpha = 0.4f),
                                     )
                                 }
                             }
 
                             if (items.isNotEmpty()) {
                                 item(key = "filter_bar") {
-                                    UndertoneSegmentedBar(
-                                        options = listOf(
-                                            "all" to "All",
-                                            "live" to "Live",
-                                        ),
-                                        selected = filterMode,
-                                        onSelect = { filterMode = it },
-                                        counts = mapOf(
-                                            "all" to items.size,
-                                            "live" to liveItems.size,
-                                        ),
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        FeedFilterPill(
+                                            label = "All",
+                                            count = items.size,
+                                            selected = filterMode == "all",
+                                            activeContainer = UndertoneSurfaceHigh,
+                                            activeContent = UndertoneTextPrimary,
+                                            activeCountColor = UndertoneTextSecondary,
+                                            onClick = { filterMode = "all" },
+                                        )
+                                        FeedFilterPill(
+                                            label = "Live",
+                                            count = liveItems.size,
+                                            selected = filterMode == "live",
+                                            activeContainer = UndertoneAccentMuted,
+                                            activeContent = UndertonePrimary,
+                                            activeCountColor = UndertonePrimary,
+                                            onClick = { filterMode = "live" },
+                                        )
+                                    }
                                 }
                             }
 
@@ -637,7 +645,6 @@ fun FeedScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(UndertoneRadius.Control))
                         .background(UndertoneBg)
-                        .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Control))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Text(
@@ -669,7 +676,6 @@ fun FeedScreen(
                             .heightIn(min = 68.dp)
                             .clip(RoundedCornerShape(UndertoneRadius.Control))
                             .background(UndertoneBg)
-                            .border(1.dp, UndertoneHairlineStrong, RoundedCornerShape(UndertoneRadius.Control))
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
                         if (reportNote.isEmpty()) {
@@ -717,7 +723,7 @@ private fun OndaFeedHeader(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "undertone",
+                text = "unda",
                 style = MaterialTheme.typography.titleMedium.copy(
                     color = UndertoneTextPrimary,
                     fontWeight = FontWeight.Medium,
@@ -765,11 +771,6 @@ private fun OndaFeedHeader(
                     modifier = Modifier
                         .clip(RoundedCornerShape(UndertoneRadius.Pill))
                         .background(UndertoneWarningMuted)
-                        .border(
-                            width = 1.dp,
-                            color = UndertoneWarning.copy(alpha = 0.4f),
-                            shape = RoundedCornerShape(UndertoneRadius.Pill),
-                        )
                         .clickable(onClick = onStopGhost)
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
@@ -795,11 +796,6 @@ private fun OndaFeedHeader(
                     modifier = Modifier
                         .clip(RoundedCornerShape(UndertoneRadius.Pill))
                         .background(UndertoneAccentMuted)
-                        .border(
-                            width = 1.dp,
-                            color = UndertonePrimary.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(UndertoneRadius.Pill),
-                        )
                         .clickable(onClick = onConnectAccount)
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                 ) {
@@ -818,7 +814,7 @@ private fun OndaFeedHeader(
                 icon = if (isFocusMode) Icons.Rounded.ViewAgenda else Icons.Rounded.Album,
                 contentDescription = if (isFocusMode) "Flux view" else "Focus view",
                 containerColor = if (isFocusMode) UndertoneAccentMuted else UndertoneSurface,
-                borderColor = if (isFocusMode) UndertonePrimary.copy(alpha = 0.45f) else UndertoneHairline,
+                borderColor = Color.Transparent,
                 tint = if (isFocusMode) UndertonePrimary else UndertoneTextSecondary,
             )
 
@@ -914,11 +910,6 @@ private fun OndaFocusFeedView(
                     animationSpec = tween(160),
                     label = "focus_pill_bg",
                 )
-                val borderColor by animateColorAsState(
-                    targetValue = if (isSelected) UndertoneHairlineStrong else UndertoneHairline,
-                    animationSpec = tween(160),
-                    label = "focus_pill_border",
-                )
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -926,7 +917,6 @@ private fun OndaFocusFeedView(
                     modifier = Modifier
                         .clip(RoundedCornerShape(UndertoneRadius.Pill))
                         .background(bg)
-                        .border(1.dp, borderColor, RoundedCornerShape(UndertoneRadius.Pill))
                         .clickable { onSelectUser(friend.userId) }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
@@ -977,7 +967,6 @@ private fun OndaFocusFeedView(
                     message = msg,
                     accentColor = UndertonePrimary,
                     backgroundColor = UndertoneAccentMuted,
-                    borderColor = UndertonePrimary.copy(alpha = 0.35f),
                     onDismiss = onDismissInfo,
                 )
             }
@@ -988,7 +977,6 @@ private fun OndaFocusFeedView(
                     message = msg,
                     accentColor = UndertoneError,
                     backgroundColor = UndertoneErrorMuted,
-                    borderColor = UndertoneError.copy(alpha = 0.4f),
                     onDismiss = onDismissError,
                 )
             }
@@ -999,17 +987,20 @@ private fun OndaFocusFeedView(
                     message = msg,
                     accentColor = UndertoneWarning,
                     backgroundColor = UndertoneWarningMuted,
-                    borderColor = UndertoneWarning.copy(alpha = 0.4f),
                 )
             }
 
             Spacer(Modifier.height(18.dp))
 
-            // Mono status header
+            // Mono status header (tapping opens profile)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                    .clickable(onClick = onOpenProfile)
+                    .padding(vertical = 2.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1055,7 +1046,10 @@ private fun OndaFocusFeedView(
 
             Spacer(Modifier.height(12.dp))
 
-            // Large 16dp-rounded square album artwork
+            // Large borderless 16dp-rounded square album artwork (tap to play/pause preview)
+            val focusOutlinePath = remember { Path() }
+            val focusSegmentPath = remember { Path() }
+            val focusPathMeasure = remember { PathMeasure() }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -1063,8 +1057,42 @@ private fun OndaFocusFeedView(
                     .aspectRatio(1f)
                     .clip(RoundedCornerShape(UndertoneRadius.Card))
                     .background(UndertoneSurface)
-                    .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card))
-                    .clickable(onClick = onOpenProfile),
+                    .clickable(onClick = onTogglePreview)
+                    .then(
+                        if (isPlayingPreview && previewProgress > 0f) {
+                            Modifier.drawWithContent {
+                                drawContent()
+                                val strokePx = 2.5.dp.toPx()
+                                val inset = strokePx / 2f
+                                val r = (UndertoneRadius.Card.toPx() - inset).coerceAtLeast(0f)
+                                focusOutlinePath.reset()
+                                focusOutlinePath.addRoundRect(
+                                    RoundRect(
+                                        left = inset,
+                                        top = inset,
+                                        right = size.width - inset,
+                                        bottom = size.height - inset,
+                                        cornerRadius = CornerRadius(r, r),
+                                    ),
+                                )
+                                focusPathMeasure.setPath(focusOutlinePath, false)
+                                focusSegmentPath.reset()
+                                focusPathMeasure.getSegment(
+                                    0f,
+                                    focusPathMeasure.length * previewProgress.coerceIn(0f, 1f),
+                                    focusSegmentPath,
+                                    true,
+                                )
+                                drawPath(
+                                    path = focusSegmentPath,
+                                    color = UndertonePrimary,
+                                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                                )
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 if (!focusedItem.track.coverUrl.isNullOrBlank()) {
                     AsyncImage(
@@ -1080,6 +1108,32 @@ private fun OndaFocusFeedView(
                         tint = if (isLive) UndertonePrimary else UndertoneTextTertiary,
                         modifier = Modifier.size(64.dp),
                     )
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(UndertoneBg.copy(alpha = 0.72f)),
+                ) {
+                    if (isLoadingPreview) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = UndertonePrimary,
+                            trackColor = Color.Transparent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlayingPreview) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlayingPreview) "Pause preview" else "Play preview",
+                            tint = if (isPlayingPreview) UndertonePrimary else UndertoneTextPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
 
@@ -1131,7 +1185,7 @@ private fun OndaFocusFeedView(
                         CircularProgressIndicator(
                             strokeWidth = 2.dp,
                             color = UndertonePrimary,
-                            trackColor = UndertoneHairline,
+                            trackColor = UndertoneSurfaceHigh,
                             modifier = Modifier.size(24.dp),
                         )
                     } else {
@@ -1140,7 +1194,7 @@ private fun OndaFocusFeedView(
                                 progress = { previewProgress.coerceIn(0f, 1f) },
                                 strokeWidth = 2.5.dp,
                                 color = UndertonePrimary,
-                                trackColor = UndertoneHairline,
+                                trackColor = UndertoneSurfaceHigh,
                                 modifier = Modifier.size(48.dp),
                             )
                         }
@@ -1150,22 +1204,17 @@ private fun OndaFocusFeedView(
                             contentDescription = if (isPlayingPreview) "Pause preview" else "Play preview",
                             size = 42.dp,
                             containerColor = if (isPlayingPreview) UndertoneAccentMuted else UndertonePrimary,
-                            borderColor = if (isPlayingPreview) UndertonePrimary.copy(alpha = 0.55f) else UndertonePrimary,
+                            borderColor = Color.Transparent,
                             tint = if (isPlayingPreview) UndertonePrimary else UndertoneOnPrimary,
                         )
                     }
                 }
 
-                // Circular Resonate toggle button
+                // Circular Resonate toggle button (borderless tonal)
                 val resBg by animateColorAsState(
                     targetValue = if (resonatedByMe) UndertoneAccentMuted else UndertoneSurface,
                     animationSpec = tween(160),
                     label = "focus_res_bg",
-                )
-                val resBorder by animateColorAsState(
-                    targetValue = if (resonatedByMe) UndertonePrimary.copy(alpha = 0.55f) else UndertoneHairlineStrong,
-                    animationSpec = tween(160),
-                    label = "focus_res_border",
                 )
                 val resFg by animateColorAsState(
                     targetValue = if (resonatedByMe) UndertonePrimary else UndertoneTextSecondary,
@@ -1176,7 +1225,6 @@ private fun OndaFocusFeedView(
                     onClick = onToggleResonate,
                     shape = CircleShape,
                     color = resBg,
-                    border = BorderStroke(1.dp, resBorder),
                     modifier = Modifier.size(42.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1224,8 +1272,6 @@ private fun OndaFocusFeedView(
                     )
                 }
             } else {
-                HorizontalDivider(thickness = 1.dp, color = UndertoneHairline)
-                Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (isPaused) {
                         "Paused \u00B7 ${focusedItem.relativeTimeLabel}"
@@ -1238,12 +1284,11 @@ private fun OndaFocusFeedView(
 
             Spacer(Modifier.height(16.dp))
 
-            // Full-width rounded-xl "Open in <Service>" CTA
+            // Full-width rounded-xl tonal "Open in <Service>" CTA
             Surface(
                 onClick = onOpenExternal,
                 shape = RoundedCornerShape(UndertoneRadius.Control),
-                color = UndertoneSurface,
-                border = BorderStroke(1.dp, UndertoneHairlineStrong),
+                color = UndertoneSurfaceHigh,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
@@ -1348,6 +1393,55 @@ private fun FocusResonateGlyph(
 }
 
 @Composable
+private fun FeedFilterPill(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    activeContainer: Color,
+    activeContent: Color,
+    activeCountColor: Color,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) activeContainer else Color.Transparent,
+        animationSpec = tween(150),
+        label = "feed_filter_bg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) activeContent else UndertoneTextSecondary,
+        animationSpec = tween(150),
+        label = "feed_filter_fg",
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(UndertoneRadius.Pill))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall.copy(
+                color = fg,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            ),
+            maxLines = 1,
+        )
+        Text(
+            text = count.toString(),
+            style = UndertoneMonoStyle.copy(
+                color = if (selected) activeCountColor else UndertoneTextTertiary,
+                fontSize = 11.sp,
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun FeedSectionHeader(
     title: String,
     count: Int,
@@ -1357,7 +1451,7 @@ private fun FeedSectionHeader(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp),
@@ -1379,13 +1473,8 @@ private fun FeedSectionHeader(
                 letterSpacing = 1.sp,
             ),
         )
-        HorizontalDivider(
-            thickness = 1.dp,
-            color = UndertoneHairline,
-            modifier = Modifier.weight(1f),
-        )
         Text(
-            text = count.toString(),
+            text = "\u00B7 $count",
             style = UndertoneMonoStyle.copy(
                 color = UndertoneTextTertiary,
                 fontSize = 10.sp,
@@ -1403,7 +1492,6 @@ private fun KillSwitchBanner(message: String) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(UndertoneRadius.Control))
             .background(UndertoneWarningMuted)
-            .border(1.dp, UndertoneWarning.copy(alpha = 0.35f), RoundedCornerShape(UndertoneRadius.Control))
             .padding(14.dp),
     ) {
         Icon(
@@ -1434,7 +1522,6 @@ private fun NotificationOffBanner(onEnable: () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(UndertoneRadius.Card))
             .background(UndertoneSurface)
-            .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card))
             .padding(14.dp),
     ) {
         Box(
@@ -1493,11 +1580,6 @@ private fun IncognitoBanner(
             .fillMaxWidth()
             .clip(RoundedCornerShape(UndertoneRadius.Control))
             .background(UndertoneWarningMuted)
-            .border(
-                width = 1.dp,
-                color = UndertoneWarning.copy(alpha = 0.35f),
-                shape = RoundedCornerShape(UndertoneRadius.Control),
-            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Icon(
@@ -1516,11 +1598,6 @@ private fun IncognitoBanner(
             modifier = Modifier
                 .clip(RoundedCornerShape(UndertoneRadius.Pill))
                 .background(UndertoneBg.copy(alpha = 0.55f))
-                .border(
-                    width = 1.dp,
-                    color = UndertoneWarning.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(UndertoneRadius.Pill),
-                )
                 .clickable(onClick = onStop)
                 .padding(horizontal = 12.dp, vertical = 5.dp),
         ) {
@@ -1545,7 +1622,6 @@ private fun UnknownPackageCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(UndertoneRadius.Card))
             .background(UndertoneSurface)
-            .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card))
             .padding(UndertoneSpacing.CardPadding),
     ) {
         Text(
@@ -1587,7 +1663,7 @@ private fun UnknownPackageCard(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .clip(RoundedCornerShape(UndertoneRadius.Pill))
-                    .border(1.dp, UndertoneHairlineStrong, RoundedCornerShape(UndertoneRadius.Pill))
+                    .background(UndertoneSurfaceHigh)
                     .clickable { onClassify(false) }
                     .padding(horizontal = 18.dp, vertical = 8.dp),
             ) {
@@ -1607,7 +1683,6 @@ private fun EmptyLiveCard(onShowAll: () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(UndertoneRadius.Card))
             .background(UndertoneSurface)
-            .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card))
             .padding(UndertoneSpacing.Md),
     ) {
         Text(
@@ -1625,7 +1700,6 @@ private fun EmptyLiveCard(onShowAll: () -> Unit) {
             modifier = Modifier
                 .clip(RoundedCornerShape(UndertoneRadius.Pill))
                 .background(UndertoneSurfaceHigh)
-                .border(1.dp, UndertoneHairlineStrong, RoundedCornerShape(UndertoneRadius.Pill))
                 .clickable(onClick = onShowAll)
                 .padding(horizontal = 14.dp, vertical = 7.dp),
         ) {
@@ -1647,7 +1721,6 @@ private fun EmptyFeedCard(onOpenFriends: () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(UndertoneRadius.Card))
             .background(UndertoneSurface)
-            .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Card))
             .padding(20.dp),
     ) {
         Box(
@@ -1701,7 +1774,6 @@ private fun NoticeStrip(
     message: String,
     accentColor: Color,
     backgroundColor: Color,
-    borderColor: Color,
     modifier: Modifier = Modifier,
     onDismiss: (() -> Unit)? = null,
 ) {
@@ -1712,7 +1784,6 @@ private fun NoticeStrip(
             .fillMaxWidth()
             .clip(RoundedCornerShape(UndertoneRadius.Control))
             .background(backgroundColor)
-            .border(1.dp, borderColor, RoundedCornerShape(UndertoneRadius.Control))
             .padding(start = 12.dp, end = if (onDismiss != null) 8.dp else 12.dp, top = 9.dp, bottom = 9.dp),
     ) {
         Text(

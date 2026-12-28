@@ -19,7 +19,7 @@ enum class FilterDecision {
 }
 
 data class ClassifierConfig(
-    val ownPackageName: String = "app.undertone",
+    val ownPackageName: String = "app.unda",
     val youtubeOptIn: Boolean = false,
     val userAllowedPackages: Set<String> = emptySet(),
     val userExcludedPackages: Set<String> = emptySet(),
@@ -38,7 +38,7 @@ class PackageClassifier(
     fun getConfig(): ClassifierConfig = config
 
     fun classifyPackage(pkg: String): PackageVerdict {
-        if (pkg == config.ownPackageName) return PackageVerdict.EXCLUDED
+        if (pkg == config.ownPackageName || pkg == "${config.ownPackageName}.debug") return PackageVerdict.EXCLUDED
         if (pkg in config.userExcludedPackages) return PackageVerdict.EXCLUDED
         if (pkg in config.userAllowedPackages) return PackageVerdict.ALLOWED
         if (pkg in YOUTUBE_VIDEO_PACKAGES) {
@@ -55,7 +55,7 @@ class PackageClassifier(
 
     fun evaluate(playback: RawPlayback): FilterDecision {
         // R6: unconditionally ignore own package (preview playback must never loop back).
-        if (playback.pkg == config.ownPackageName) {
+        if (playback.pkg == config.ownPackageName || playback.pkg == "${config.ownPackageName}.debug") {
             return FilterDecision.IGNORE_OWN_PACKAGE
         }
 

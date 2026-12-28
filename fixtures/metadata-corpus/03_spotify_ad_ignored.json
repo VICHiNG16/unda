@@ -1,7 +1,7 @@
 {
   "name": "03_spotify_ad_ignored",
   "description": "Spotify advertisement is filtered out and produces neither now playing nor listen.",
-  "ownPackageName": "app.undertone",
+  "ownPackageName": "app.unda",
   "youtubeOptIn": false,
   "steps": [
     {

@@ -1,7 +1,7 @@
 {
   "name": "08_two_sessions_arbitration",
   "description": "R5: When two music apps exist, the actively playing session beats the paused one.",
-  "ownPackageName": "app.undertone",
+  "ownPackageName": "app.unda",
   "youtubeOptIn": false,
   "steps": [
     {

@@ -159,7 +159,7 @@ class DetectionCoordinator(
         return FixtureJson.encodeToString(
             CorpusFixture(
                 name = "captured_session_${System.currentTimeMillis()}",
-                description = "Exported from Undertone Detection Lab",
+                description = "Exported from Unda Detection Lab",
                 ownPackageName = classifier.getConfig().ownPackageName,
                 youtubeOptIn = classifier.getConfig().youtubeOptIn,
                 steps = stepsCopy,

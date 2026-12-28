@@ -3,7 +3,6 @@ package app.undertone.feature.detectionlab
 import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -50,7 +48,6 @@ import app.undertone.core.ui.UndertoneBg
 import app.undertone.core.ui.UndertoneCircleIconButton
 import app.undertone.core.ui.UndertoneError
 import app.undertone.core.ui.UndertoneHairline
-import app.undertone.core.ui.UndertoneHairlineStrong
 import app.undertone.core.ui.UndertoneHeader
 import app.undertone.core.ui.UndertoneLabelStyle
 import app.undertone.core.ui.UndertoneMonoStyle
@@ -97,7 +94,7 @@ fun DetectionLabScreen(
                             val json = coordinator.exportAnonymizedFixtureJson()
                             val share = Intent(Intent.ACTION_SEND).apply {
                                 type = "application/json"
-                                putExtra(Intent.EXTRA_SUBJECT, "Undertone Detection Fixture")
+                                putExtra(Intent.EXTRA_SUBJECT, "Unda Detection Fixture")
                                 putExtra(Intent.EXTRA_TEXT, json)
                             }
                             context.startActivity(Intent.createChooser(share, "Export JSON fixture"))
@@ -156,11 +153,6 @@ fun DetectionLabScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(UndertoneRadius.Pill))
                                 .background(if (hasAccess) UndertoneAccentMuted else UndertoneWarningMuted)
-                                .border(
-                                    1.dp,
-                                    if (hasAccess) UndertonePrimary.copy(alpha = 0.25f) else UndertoneWarning.copy(alpha = 0.28f),
-                                    RoundedCornerShape(UndertoneRadius.Pill),
-                                )
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         ) {
                             Text(
@@ -172,12 +164,6 @@ fun DetectionLabScreen(
                             )
                         }
                     }
-
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = UndertoneHairline,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
 
                     Row(
                         modifier = Modifier
@@ -205,11 +191,6 @@ fun DetectionLabScreen(
                     }
 
                     if (!hasAccess) {
-                        HorizontalDivider(
-                            thickness = 1.dp,
-                            color = UndertoneHairline,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -259,10 +240,10 @@ fun DetectionLabScreen(
                             )
                         }
                     } else {
-                        snapshot.activeSessions.forEachIndexed { index, session ->
+                        snapshot.activeSessions.forEach { session ->
                             SessionDiagnosticRow(
                                 session = session,
-                                showDivider = index < snapshot.activeSessions.lastIndex,
+                                showDivider = false,
                             )
                         }
                     }
@@ -282,7 +263,7 @@ fun DetectionLabScreen(
                         )
                     } else {
                         val reversed = snapshot.recentLogs.asReversed()
-                        reversed.forEachIndexed { index, entry ->
+                        reversed.forEach { entry ->
                             val levelColor = when (entry.level.uppercase()) {
                                 "ERROR", "ERR" -> UndertoneError
                                 "WARN", "WARNING" -> UndertoneWarning
@@ -294,7 +275,7 @@ fun DetectionLabScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        .padding(horizontal = 16.dp, vertical = 9.dp),
                                 ) {
                                     Text(
                                         text = "${entry.atElapsedMs / 1000}s",
@@ -340,13 +321,6 @@ fun DetectionLabScreen(
                                             )
                                         }
                                     }
-                                }
-                                if (index < reversed.lastIndex) {
-                                    HorizontalDivider(
-                                        thickness = 1.dp,
-                                        color = UndertoneHairline,
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                    )
                                 }
                             }
                         }
@@ -448,15 +422,6 @@ private fun SessionDiagnosticRow(
                                 else -> UndertoneBg
                             },
                         )
-                        .border(
-                            1.dp,
-                            when {
-                                session.isPrimary && isPlaying -> UndertonePrimary.copy(alpha = 0.3f)
-                                isPaused -> UndertoneWarning.copy(alpha = 0.3f)
-                                else -> UndertoneHairlineStrong
-                            },
-                            RoundedCornerShape(UndertoneRadius.Pill),
-                        )
                         .padding(horizontal = 9.dp, vertical = 3.dp),
                 ) {
                     Text(
@@ -537,7 +502,6 @@ private fun SessionDiagnosticRow(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(UndertoneRadius.Control))
                         .background(UndertoneBg)
-                        .border(1.dp, UndertoneHairline, RoundedCornerShape(UndertoneRadius.Control))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -556,11 +520,7 @@ private fun SessionDiagnosticRow(
         }
 
         if (showDivider) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = UndertoneHairline,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+            Spacer(Modifier.height(0.dp))
         }
     }
 }

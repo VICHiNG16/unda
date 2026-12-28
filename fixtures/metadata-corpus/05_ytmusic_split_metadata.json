@@ -1,7 +1,7 @@
 {
   "name": "05_ytmusic_split_metadata",
   "description": "R1: YT Music sends title first, then artist 200ms later; emits cleanly once stabilized.",
-  "ownPackageName": "app.undertone",
+  "ownPackageName": "app.unda",
   "youtubeOptIn": false,
   "steps": [
     {

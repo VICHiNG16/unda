@@ -4,7 +4,6 @@ import android.content.Intent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +30,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -68,8 +67,6 @@ import app.undertone.core.model.StreamingPlatform
 import app.undertone.core.model.UserPrivacySettings
 import app.undertone.core.ui.UndertoneBg
 import app.undertone.core.ui.UndertoneError
-import app.undertone.core.ui.UndertoneHairline
-import app.undertone.core.ui.UndertoneHairlineStrong
 import app.undertone.core.ui.UndertoneHeader
 import app.undertone.core.ui.UndertoneLabelStyle
 import app.undertone.core.ui.UndertoneModal
@@ -234,7 +231,7 @@ fun SettingsScreen(
                         UndertoneSettingRow(
                             title = "Demo mode active",
                             subtitle = "Explore the interface with sample data",
-                            showDivider = true,
+                            showDivider = false,
                             trailing = {
                                 UndertoneSwitch(
                                     checked = demoMode,
@@ -251,7 +248,7 @@ fun SettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Undertone account",
+                                    text = "Unda account",
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         color = UndertoneTextPrimary,
                                         fontWeight = FontWeight.Medium,
@@ -367,11 +364,6 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(if (canSave) UndertonePrimary else UndertoneSurfaceHigh)
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (canSave) UndertonePrimary else UndertoneHairline,
-                                            shape = CircleShape,
-                                        )
                                         .clickable(enabled = canSave) {
                                             scope.launch {
                                                 isSavingProfile = true
@@ -416,7 +408,7 @@ fun SettingsScreen(
                     UndertoneSettingRow(
                         title = "Live sharing",
                         subtitle = "Visible only to friends in your circle",
-                        showDivider = true,
+                        showDivider = false,
                         trailing = {
                             UndertoneSwitch(
                                 checked = privacy.sharingEnabled,
@@ -499,7 +491,7 @@ fun SettingsScreen(
                         iconTint = if (hasNotificationAccess) UndertonePrimary else UndertoneWarning,
                         valueText = if (hasNotificationAccess) "ACTIVE" else "OFF",
                         showChevron = true,
-                        showDivider = true,
+                        showDivider = false,
                         onClick = { PermissionHelper.openNotificationListenerSettings(context) },
                     )
 
@@ -534,16 +526,10 @@ fun SettingsScreen(
                         )
                     }
 
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = UndertoneHairline,
-                        modifier = Modifier.padding(horizontal = UndertoneSpacing.CardPadding),
-                    )
-
                     UndertoneSettingRow(
                         title = "Include YouTube video",
                         subtitle = "Excluded by default (includes ReVanced video)",
-                        showDivider = true,
+                        showDivider = false,
                         trailing = {
                             UndertoneSwitch(
                                 checked = privacy.youtubeOptIn,
@@ -567,7 +553,7 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(horizontal = UndertoneSpacing.CardPadding),
                             )
                             Spacer(Modifier.height(4.dp))
-                            packageOverrides.entries.forEachIndexed { idx, (pkg, allowed) ->
+                            packageOverrides.entries.forEach { (pkg, allowed) ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
@@ -608,23 +594,7 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
-                                if (idx < packageOverrides.size - 1) {
-                                    HorizontalDivider(
-                                        thickness = 1.dp,
-                                        color = UndertoneHairline,
-                                        modifier = Modifier.padding(horizontal = UndertoneSpacing.CardPadding),
-                                    )
-                                }
                             }
-                            HorizontalDivider(
-                                thickness = 1.dp,
-                                color = UndertoneHairline,
-                                modifier = Modifier.padding(
-                                    start = UndertoneSpacing.CardPadding,
-                                    end = UndertoneSpacing.CardPadding,
-                                    top = 4.dp,
-                                ),
-                            )
                         }
                     }
 
@@ -706,18 +676,12 @@ fun SettingsScreen(
                         )
                     }
 
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = UndertoneHairline,
-                        modifier = Modifier.padding(horizontal = UndertoneSpacing.CardPadding),
-                    )
-
                     UndertoneSettingRow(
                         title = "Export my data (JSON)",
                         subtitle = "Download a copy of your profile and archive",
                         icon = Icons.Rounded.Download,
                         showChevron = true,
-                        showDivider = currentUser != null,
+                        showDivider = false,
                         onClick = {
                             scope.launch {
                                 authRepository.exportMyData()
@@ -743,7 +707,7 @@ fun SettingsScreen(
                             title = "Sign out",
                             icon = Icons.AutoMirrored.Rounded.Logout,
                             showChevron = true,
-                            showDivider = true,
+                            showDivider = false,
                             onClick = { confirmSignOut = true },
                         )
                         UndertoneSettingRow(
@@ -843,14 +807,14 @@ private fun SettingsField(
     isError: Boolean = false,
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val borderColor by animateColorAsState(
+    val fieldBg by animateColorAsState(
         targetValue = when {
-            isError -> UndertoneError
-            isFocused -> UndertonePrimary.copy(alpha = 0.6f)
-            else -> UndertoneHairline
+            isError -> UndertoneError.copy(alpha = 0.12f)
+            isFocused -> UndertoneSurfaceHigh
+            else -> UndertoneBg
         },
         animationSpec = tween(durationMillis = 150),
-        label = "settings_field_border",
+        label = "settings_field_bg",
     )
 
     Column(
@@ -870,8 +834,7 @@ private fun SettingsField(
                 .fillMaxWidth()
                 .heightIn(min = 44.dp)
                 .clip(RoundedCornerShape(UndertoneRadius.Control))
-                .background(UndertoneBg)
-                .border(1.dp, borderColor, RoundedCornerShape(UndertoneRadius.Control))
+                .background(fieldBg)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             if (!prefix.isNullOrEmpty()) {
@@ -925,10 +888,10 @@ private fun UndertoneSwitch(
         colors = SwitchDefaults.colors(
             checkedThumbColor = UndertoneOnPrimary,
             checkedTrackColor = UndertonePrimary,
-            checkedBorderColor = UndertonePrimary,
+            checkedBorderColor = Color.Transparent,
             uncheckedThumbColor = UndertoneTextSecondary,
             uncheckedTrackColor = UndertoneSurfaceHigh,
-            uncheckedBorderColor = UndertoneHairlineStrong,
+            uncheckedBorderColor = Color.Transparent,
         ),
     )
 }
