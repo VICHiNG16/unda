@@ -1,0 +1,25 @@
+{
+  "name": "01_spotify_normal_listen",
+  "description": "Standard Spotify listen: debounce 2s before Playing, record listen at >= 50% duration (100s of 200s).",
+  "ownPackageName": "app.undertone",
+  "youtubeOptIn": false,
+  "steps": [
+    {
+      "atElapsedMs": 0,
+      "sessions": [
+        { "pkg": "com.spotify.music", "sessionTag": "s1", "title": "Blinding Lights", "artist": "The Weeknd", "album": "After Hours", "durationMs": 200000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }
+      ]
+    },
+    { "atElapsedMs": 1500, "tickOnly": true },
+    { "atElapsedMs": 2000, "tickOnly": true },
+    { "atElapsedMs": 102000, "tickOnly": true },
+    { "atElapsedMs": 110000, "sessions": [] }
+  ],
+  "expectedNowPlaying": [
+    { "kind": "PLAYING", "pkg": "com.spotify.music", "artist": "The Weeknd", "title": "Blinding Lights" },
+    { "kind": "STOPPED" }
+  ],
+  "expectedListens": [
+    { "pkg": "com.spotify.music", "artist": "The Weeknd", "title": "Blinding Lights" }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "07_repeat_records_twice",
+  "description": "R4: Rewinding to <5s after crossing the listen threshold starts a new cycle and records a second listen.",
+  "ownPackageName": "app.undertone",
+  "youtubeOptIn": false,
+  "steps": [
+    { "atElapsedMs": 0, "sessions": [{ "pkg": "deezer.android.app", "sessionTag": "dz1", "title": "One More Time", "artist": "Daft Punk", "durationMs": 120000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }] },
+    { "atElapsedMs": 2000, "tickOnly": true },
+    { "atElapsedMs": 61000, "sessions": [{ "pkg": "deezer.android.app", "sessionTag": "dz1", "title": "One More Time", "artist": "Daft Punk", "durationMs": 120000, "playbackStateCode": 3, "positionMs": 61000, "speed": 1.0 }] },
+    { "atElapsedMs": 65000, "sessions": [{ "pkg": "deezer.android.app", "sessionTag": "dz1", "title": "One More Time", "artist": "Daft Punk", "durationMs": 120000, "playbackStateCode": 3, "positionMs": 1000, "speed": 1.0 }] },
+    { "atElapsedMs": 67500, "tickOnly": true },
+    { "atElapsedMs": 126000, "sessions": [{ "pkg": "deezer.android.app", "sessionTag": "dz1", "title": "One More Time", "artist": "Daft Punk", "durationMs": 120000, "playbackStateCode": 3, "positionMs": 61000, "speed": 1.0 }] }
+  ],
+  "expectedNowPlaying": [
+    { "kind": "PLAYING", "pkg": "deezer.android.app", "artist": "Daft Punk", "title": "One More Time" },
+    { "kind": "PLAYING", "pkg": "deezer.android.app", "artist": "Daft Punk", "title": "One More Time" }
+  ],
+  "expectedListens": [
+    { "pkg": "deezer.android.app", "artist": "Daft Punk", "title": "One More Time" },
+    { "pkg": "deezer.android.app", "artist": "Daft Punk", "title": "One More Time" }
+  ]
+}

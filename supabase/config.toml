@@ -1,0 +1,30 @@
+project_id = "undertone"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "catalog"]
+extra_search_path = ["public", "catalog", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[auth]
+enabled = true
+site_url = "https://undertone.github.io"
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+
+[functions.resolve-track]
+verify_jwt = false
+
+[functions.delete-account]
+verify_jwt = true
+
+[functions.register-account]
+verify_jwt = false

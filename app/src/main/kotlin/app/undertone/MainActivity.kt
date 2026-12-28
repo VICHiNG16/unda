@@ -1,0 +1,649 @@
+package app.undertone
+
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import app.undertone.core.data.supabase.SupabaseClientHolder
+import app.undertone.core.detection.DetectionCoordinator
+import app.undertone.core.detection.PermissionHelper
+import app.undertone.core.domain.repository.AuthRepository
+import app.undertone.core.domain.repository.FeedRepository
+import app.undertone.core.domain.repository.FriendsRepository
+import app.undertone.core.domain.repository.SettingsRepository
+import app.undertone.core.model.DetectionLabSnapshot
+import app.undertone.core.player.PreviewPlayer
+import app.undertone.core.ui.UndertoneAccentMuted
+import app.undertone.core.ui.UndertoneBg
+import app.undertone.core.ui.UndertoneHairline
+import app.undertone.core.ui.UndertoneLabelStyle
+import app.undertone.core.ui.UndertoneMonoStyle
+import app.undertone.core.ui.UndertoneOnPrimary
+import app.undertone.core.ui.UndertonePrimary
+import app.undertone.core.ui.UndertoneRadius
+import app.undertone.core.ui.UndertoneSurface
+import app.undertone.core.ui.UndertoneTextSecondary
+import app.undertone.core.ui.UndertoneTextTertiary
+import app.undertone.core.ui.UndertoneTheme
+import app.undertone.feature.detectionlab.DetectionLabScreen
+import app.undertone.feature.feed.FeedScreen
+import app.undertone.feature.friends.FriendsScreen
+import app.undertone.feature.onboarding.OnboardingScreen
+import app.undertone.feature.profile.ProfileScreen
+import app.undertone.feature.settings.SettingsScreen
+import io.github.jan.supabase.auth.handleDeeplinks
+import kotlinx.coroutines.launch
+import org.koin.android.ext.android.inject
+import kotlin.math.roundToInt
+
+private data class BottomTab(val route: String, val label: String, val icon: ImageVector)
+
+class MainActivity : ComponentActivity() {
+    private val authRepository: AuthRepository by inject()
+    private val feedRepository: FeedRepository by inject()
+    private val friendsRepository: FriendsRepository by inject()
+    private val settingsRepository: SettingsRepository by inject()
+    private val coordinator: DetectionCoordinator by inject()
+    private val previewPlayer: PreviewPlayer by inject()
+    private val supabaseHolder: SupabaseClientHolder by inject()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+        )
+
+        handleAuthIntent(intent)
+        val inviteCodeFromLink = extractInviteCode(intent)
+
+        setContent {
+            UndertoneTheme {
+                val onboardingDone by settingsRepository.onboardingCompleted.collectAsState(initial = null)
+                if (onboardingDone == null) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = UndertoneBg,
+                    ) {}
+                    return@UndertoneTheme
+                }
+
+                val context = LocalContext.current
+                val lifecycleOwner = LocalLifecycleOwner.current
+                val startDest = remember { if (onboardingDone == true) "main" else "onboarding" }
+                val navController = rememberNavController()
+                val scope = rememberCoroutineScope()
+                val unknownPackages by coordinator.unknownPackages.collectAsState()
+                val labSnapshot by coordinator.labSnapshot.collectAsState()
+                val backStack by navController.currentBackStackEntryAsState()
+                val currentRoute = backStack?.destination?.route
+                val currentUser by authRepository.currentUser.collectAsState(initial = null)
+
+                var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+                var visitedTabs by remember { mutableStateOf(setOf(selectedTabIndex)) }
+
+                var hasNotificationAccess by remember {
+                    mutableStateOf(PermissionHelper.hasNotificationListenerAccess(context))
+                }
+                var incomingRequestCount by remember { mutableIntStateOf(0) }
+
+                DisposableEffect(lifecycleOwner, context) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            hasNotificationAccess = PermissionHelper.hasNotificationListenerAccess(context)
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+
+                LaunchedEffect(currentUser?.id) {
+                    friendsRepository.listRequests().onSuccess { list ->
+                        incomingRequestCount = list.count { it.incoming }
+                    }
+                }
+
+                LaunchedEffect(inviteCodeFromLink) {
+                    if (!inviteCodeFromLink.isNullOrBlank()) {
+                        friendsRepository.redeemInviteCode(inviteCodeFromLink)
+                    }
+                }
+
+                val navigateToMain: (Int?) -> Unit = { tabIndex ->
+                    if (tabIndex != null) {
+                        selectedTabIndex = tabIndex
+                        visitedTabs = visitedTabs + tabIndex
+                    }
+                    val hasMain = runCatching { navController.getBackStackEntry("main") }.isSuccess
+                    if (hasMain) {
+                        if (currentRoute != "main") {
+                            navController.popBackStack("main", inclusive = false)
+                        }
+                    } else {
+                        navController.navigate("main") {
+                            popUpTo(navController.graph.id) {
+                                inclusive = true
+                                saveState = false
+                            }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+
+                val safeBack: () -> Unit = {
+                    if (navController.previousBackStackEntry != null) {
+                        navController.popBackStack()
+                    } else {
+                        navigateToMain(0)
+                    }
+                }
+
+                LaunchedEffect(currentUser, currentRoute) {
+                    if (currentUser != null && currentRoute == "auth") {
+                        navigateToMain(0)
+                    }
+                }
+
+                val tabs = remember {
+                    listOf(
+                        BottomTab("feed", "Feed", Icons.Rounded.GraphicEq),
+                        BottomTab("friends", "Friends", Icons.Rounded.Group),
+                        BottomTab("profile_me", "Profile", Icons.Rounded.Person),
+                        BottomTab("settings", "Settings", Icons.Rounded.Settings),
+                    )
+                }
+
+                val showBottomBar = currentRoute == "main" ||
+                    currentRoute?.startsWith("profile/") == true
+
+                val viewedProfileUserId = if (currentRoute?.startsWith("profile/") == true) {
+                    backStack?.arguments?.getString("userId")
+                } else {
+                    null
+                }
+                val activeTabIndex = when {
+                    currentRoute == "main" -> selectedTabIndex
+                    viewedProfileUserId != null && viewedProfileUserId == currentUser?.id -> 2
+                    else -> null
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(UndertoneBg),
+                ) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = startDest,
+                        enterTransition = {
+                            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 6 } +
+                                fadeIn(tween(180))
+                        },
+                        exitTransition = {
+                            slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                fadeOut(tween(180))
+                        },
+                        popEnterTransition = {
+                            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                fadeIn(tween(180))
+                        },
+                        popExitTransition = {
+                            slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 6 } +
+                                fadeOut(tween(180))
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding(),
+                    ) {
+                        composable("onboarding") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .navigationBarsPadding(),
+                            ) {
+                                OnboardingScreen(
+                                    authRepository = authRepository,
+                                    settingsRepository = settingsRepository,
+                                    onComplete = { navigateToMain(0) },
+                                    onOpenDetectionLab = { navController.navigate("lab") },
+                                )
+                            }
+                        }
+                        composable("auth") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .navigationBarsPadding(),
+                            ) {
+                                OnboardingScreen(
+                                    authRepository = authRepository,
+                                    settingsRepository = settingsRepository,
+                                    onComplete = { navigateToMain(0) },
+                                    onOpenDetectionLab = { navController.navigate("lab") },
+                                    startAtAuth = true,
+                                    onBack = safeBack,
+                                )
+                            }
+                        }
+                        composable("main") {
+                            val density = LocalDensity.current
+                            val slidePx = remember(density) { with(density) { 18.dp.toPx() } }
+                            val myUserId = currentUser?.id ?: "demo-me"
+
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                for (index in tabs.indices) {
+                                    if (index !in visitedTabs) continue
+                                    key(index) {
+                                        val isActive = selectedTabIndex == index
+                                        val animAlpha by animateFloatAsState(
+                                            targetValue = if (isActive) 1f else 0f,
+                                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                                            label = "tab_alpha_$index",
+                                        )
+                                        val animOffsetPx by animateFloatAsState(
+                                            targetValue = when {
+                                                isActive -> 0f
+                                                index < selectedTabIndex -> -slidePx
+                                                else -> slidePx
+                                            },
+                                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                            label = "tab_offset_$index",
+                                        )
+
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .zIndex(if (isActive) 1f else 0f)
+                                                .offset {
+                                                    IntOffset(
+                                                        x = if (!isActive && animAlpha <= 0.001f) 100_000 else animOffsetPx.roundToInt(),
+                                                        y = 0,
+                                                    )
+                                                }
+                                                .graphicsLayer { alpha = animAlpha },
+                                        ) {
+                                            when (index) {
+                                                0 -> FeedScreen(
+                                                    feedRepository = feedRepository,
+                                                    settingsRepository = settingsRepository,
+                                                    previewPlayer = previewPlayer,
+                                                    unknownPackages = unknownPackages,
+                                                    onClassifyUnknownPackage = { pkg, allowed ->
+                                                        coordinator.markPackageClassified(pkg, allowed)
+                                                        scope.launch { settingsRepository.setPackageOverride(pkg, pkg, allowed) }
+                                                    },
+                                                    onOpenProfile = { userId -> navController.navigate("profile/$userId") },
+                                                    isBackendConfigured = authRepository.isBackendConfigured,
+                                                    onConnectAccount = { navController.navigate("auth") },
+                                                    hasNotificationAccess = hasNotificationAccess,
+                                                    onOpenNotificationSettings = {
+                                                        PermissionHelper.openNotificationListenerSettings(context)
+                                                    },
+                                                    onOpenFriends = { navigateToMain(1) },
+                                                )
+                                                1 -> FriendsScreen(
+                                                    friendsRepository = friendsRepository,
+                                                    onOpenProfile = { userId -> navController.navigate("profile/$userId") },
+                                                    currentUserId = currentUser?.id,
+                                                    onRequestsCountChanged = { incomingRequestCount = it },
+                                                    feedRepository = feedRepository,
+                                                )
+                                                2 -> ProfileScreen(
+                                                    userId = myUserId,
+                                                    friendsRepository = friendsRepository,
+                                                    previewPlayer = previewPlayer,
+                                                    settingsRepository = settingsRepository,
+                                                    isOwnProfile = true,
+                                                    onBack = null,
+                                                    labSnapshot = labSnapshot,
+                                                    hasNotificationAccess = hasNotificationAccess,
+                                                    onOpenNotificationSettings = {
+                                                        PermissionHelper.openNotificationListenerSettings(context)
+                                                    },
+                                                    onRemoveFriend = null,
+                                                    onBlockUser = null,
+                                                    onRelationshipChanged = null,
+                                                    currentUserId = myUserId,
+                                                )
+                                                3 -> SettingsScreen(
+                                                    settingsRepository = settingsRepository,
+                                                    authRepository = authRepository,
+                                                    onOpenDetectionLab = { navController.navigate("lab") },
+                                                    onOpenAuth = { navController.navigate("auth") },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        composable(
+                            route = "profile/{userId}",
+                            arguments = listOf(navArgument("userId") { type = NavType.StringType }),
+                        ) { entry ->
+                            val userId = entry.arguments?.getString("userId").orEmpty()
+                            val isMe = userId == currentUser?.id
+                            ProfileScreen(
+                                userId = userId,
+                                friendsRepository = friendsRepository,
+                                previewPlayer = previewPlayer,
+                                settingsRepository = settingsRepository,
+                                isOwnProfile = isMe,
+                                onBack = safeBack,
+                                labSnapshot = if (isMe) labSnapshot else DetectionLabSnapshot(),
+                                hasNotificationAccess = hasNotificationAccess,
+                                onOpenNotificationSettings = {
+                                    PermissionHelper.openNotificationListenerSettings(context)
+                                },
+                                onRemoveFriend = if (!isMe) {
+                                    { friendsRepository.removeFriend(userId) }
+                                } else {
+                                    null
+                                },
+                                onBlockUser = if (!isMe) {
+                                    { friendsRepository.blockUser(userId) }
+                                } else {
+                                    null
+                                },
+                                onRelationshipChanged = safeBack,
+                                currentUserId = currentUser?.id ?: "demo-me",
+                            )
+                        }
+                        composable("lab") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .navigationBarsPadding(),
+                            ) {
+                                DetectionLabScreen(
+                                    coordinator = coordinator,
+                                    onBack = safeBack,
+                                )
+                            }
+                        }
+                    }
+
+                    if (showBottomBar) {
+                        UndertoneFloatingPillDock(
+                            tabs = tabs,
+                            activeIndex = activeTabIndex,
+                            incomingRequestCount = incomingRequestCount,
+                            onSelectTab = { index -> navigateToMain(index) },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAuthIntent(intent)
+    }
+
+    private fun handleAuthIntent(intent: Intent?) {
+        if (intent == null) return
+        supabaseHolder.client?.handleDeeplinks(intent) {
+            lifecycleScope.launch {
+                settingsRepository.setDemoModeEnabled(false)
+                settingsRepository.setOnboardingCompleted(true)
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!previewPlayer.state.value.isPlaying) {
+            previewPlayer.release()
+        }
+    }
+
+    private fun extractInviteCode(intent: Intent?): String? {
+        val data = intent?.data ?: return null
+        if (data.host == "undertone.github.io" && data.path?.startsWith("/i/") == true) {
+            return data.path?.removePrefix("/i/")?.trim('/')?.takeIf { it.isNotBlank() }
+        }
+        return null
+    }
+}
+
+@Composable
+private fun UndertoneFloatingPillDock(
+    tabs: List<BottomTab>,
+    activeIndex: Int?,
+    incomingRequestCount: Int,
+    onSelectTab: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var lastActiveIndex by remember { mutableIntStateOf(activeIndex ?: 0) }
+    if (activeIndex != null) {
+        lastActiveIndex = activeIndex
+    }
+    val pillAlpha by animateFloatAsState(
+        targetValue = if (activeIndex != null) 1f else 0f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "dock_pill_alpha",
+    )
+
+    Box(
+        contentAlignment = Alignment.BottomCenter,
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.55f to UndertoneBg.copy(alpha = 0.72f),
+                    1f to UndertoneBg.copy(alpha = 0.94f),
+                ),
+            )
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+    ) {
+        Surface(
+            tonalElevation = 0.dp,
+            shadowElevation = 14.dp,
+            shape = RoundedCornerShape(UndertoneRadius.Pill),
+            color = UndertoneSurface,
+            border = BorderStroke(1.dp, UndertoneHairline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp),
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp),
+            ) {
+                val tabWidth = maxWidth / tabs.size.coerceAtLeast(1)
+                val pillOffset by animateDpAsState(
+                    targetValue = tabWidth * lastActiveIndex,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    label = "dock_pill_offset",
+                )
+
+                // Sliding sage-dim pill backing behind the active tab
+                Box(
+                    modifier = Modifier
+                        .offset(x = pillOffset)
+                        .width(tabWidth)
+                        .fillMaxHeight()
+                        .graphicsLayer { alpha = pillAlpha }
+                        .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                        .background(UndertoneAccentMuted)
+                        .border(
+                            width = 1.dp,
+                            color = UndertonePrimary.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(UndertoneRadius.Pill),
+                        ),
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    tabs.forEachIndexed { index, tab ->
+                        val isSelected = activeIndex == index
+                        val iconTint by animateColorAsState(
+                            targetValue = if (isSelected) UndertonePrimary else UndertoneTextTertiary,
+                            animationSpec = tween(durationMillis = 160),
+                            label = "dock_icon_tint",
+                        )
+                        val labelColor by animateColorAsState(
+                            targetValue = if (isSelected) UndertonePrimary else UndertoneTextSecondary,
+                            animationSpec = tween(durationMillis = 160),
+                            label = "dock_label_color",
+                        )
+                        val interactionSource = remember { MutableInteractionSource() }
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                .semantics { selected = isSelected }
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    role = Role.Tab,
+                                    onClick = { onSelectTab(index) },
+                                ),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                    if (tab.route == "friends" && incomingRequestCount > 0) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = 8.dp, y = (-5).dp)
+                                                .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                                .background(UndertonePrimary)
+                                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                text = if (incomingRequestCount > 9) "9+" else incomingRequestCount.toString(),
+                                                style = UndertoneMonoStyle.copy(
+                                                    color = UndertoneOnPrimary,
+                                                    fontSize = 8.sp,
+                                                    lineHeight = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = tab.label,
+                                    style = UndertoneLabelStyle.copy(
+                                        color = labelColor,
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        letterSpacing = 0.2.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

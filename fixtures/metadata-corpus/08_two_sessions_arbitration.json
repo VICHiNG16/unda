@@ -1,0 +1,20 @@
+{
+  "name": "08_two_sessions_arbitration",
+  "description": "R5: When two music apps exist, the actively playing session beats the paused one.",
+  "ownPackageName": "app.undertone",
+  "youtubeOptIn": false,
+  "steps": [
+    {
+      "atElapsedMs": 0,
+      "sessions": [
+        { "pkg": "com.spotify.music", "sessionTag": "sp", "title": "Track A", "artist": "Artist A", "durationMs": 180000, "playbackStateCode": 2, "positionMs": 30000, "speed": 0.0 },
+        { "pkg": "com.aspiro.tidal", "sessionTag": "td", "title": "Track B", "artist": "Artist B", "durationMs": 180000, "playbackStateCode": 3, "positionMs": 1000, "speed": 1.0 }
+      ]
+    },
+    { "atElapsedMs": 2500, "tickOnly": true }
+  ],
+  "expectedNowPlaying": [
+    { "kind": "PLAYING", "pkg": "com.aspiro.tidal", "artist": "Artist B", "title": "Track B" }
+  ],
+  "expectedListens": []
+}

@@ -1,0 +1,18 @@
+{
+  "name": "02_spotify_rapid_skips",
+  "description": "R1: Rapidly skipping through 5 tracks under 2s emits only the final settled track.",
+  "ownPackageName": "app.undertone",
+  "youtubeOptIn": false,
+  "steps": [
+    { "atElapsedMs": 0, "sessions": [{ "pkg": "com.spotify.music", "sessionTag": "s1", "title": "Skip 1", "artist": "Artist A", "durationMs": 180000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }] },
+    { "atElapsedMs": 500, "sessions": [{ "pkg": "com.spotify.music", "sessionTag": "s1", "title": "Skip 2", "artist": "Artist B", "durationMs": 180000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }] },
+    { "atElapsedMs": 1000, "sessions": [{ "pkg": "com.spotify.music", "sessionTag": "s1", "title": "Skip 3", "artist": "Artist C", "durationMs": 180000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }] },
+    { "atElapsedMs": 1500, "sessions": [{ "pkg": "com.spotify.music", "sessionTag": "s1", "title": "Skip 4", "artist": "Artist D", "durationMs": 180000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }] },
+    { "atElapsedMs": 2000, "sessions": [{ "pkg": "com.spotify.music", "sessionTag": "s1", "title": "Final Track", "artist": "Artist E", "durationMs": 180000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }] },
+    { "atElapsedMs": 4500, "tickOnly": true }
+  ],
+  "expectedNowPlaying": [
+    { "kind": "PLAYING", "pkg": "com.spotify.music", "artist": "Artist E", "title": "Final Track" }
+  ],
+  "expectedListens": []
+}

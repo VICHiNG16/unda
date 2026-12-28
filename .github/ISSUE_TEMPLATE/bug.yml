@@ -1,0 +1,14 @@
+name: Bug
+description: Raportează un bug în aplicație
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Ce s-a întâmplat și cum reproducem?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versiune Undertone și Android

@@ -1,0 +1,22 @@
+name: Ops Alerts
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.SUPABASE_URL != '' && secrets.SUPABASE_SERVICE_ROLE_KEY != '' }}
+    permissions:
+      issues: write
+    steps:
+      - name: Check unresolved ops_alerts
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          ALERTS=$(curl -fsS "${URL}/rest/v1/ops_alerts?resolved=eq.false&select=id,kind,message" \
+            -H "apikey: ${KEY}" -H "Authorization: Bearer ${KEY}")
+          echo "$ALERTS"

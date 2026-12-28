@@ -1,0 +1,25 @@
+{
+  "name": "05_ytmusic_split_metadata",
+  "description": "R1: YT Music sends title first, then artist 200ms later; emits cleanly once stabilized.",
+  "ownPackageName": "app.undertone",
+  "youtubeOptIn": false,
+  "steps": [
+    {
+      "atElapsedMs": 0,
+      "sessions": [
+        { "pkg": "com.google.android.apps.youtube.music", "sessionTag": "ytm1", "title": "God's Plan", "artist": "", "durationMs": 199000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }
+      ]
+    },
+    {
+      "atElapsedMs": 200,
+      "sessions": [
+        { "pkg": "com.google.android.apps.youtube.music", "sessionTag": "ytm1", "title": "God's Plan", "artist": "Drake", "durationMs": 199000, "playbackStateCode": 3, "positionMs": 200, "speed": 1.0 }
+      ]
+    },
+    { "atElapsedMs": 2200, "tickOnly": true }
+  ],
+  "expectedNowPlaying": [
+    { "kind": "PLAYING", "pkg": "com.google.android.apps.youtube.music", "artist": "Drake", "title": "God's Plan" }
+  ],
+  "expectedListens": []
+}

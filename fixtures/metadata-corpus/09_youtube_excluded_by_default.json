@@ -1,0 +1,17 @@
+{
+  "name": "09_youtube_excluded_by_default",
+  "description": "Main YouTube video app is excluded by default when youtubeOptIn is false.",
+  "ownPackageName": "app.undertone",
+  "youtubeOptIn": false,
+  "steps": [
+    {
+      "atElapsedMs": 0,
+      "sessions": [
+        { "pkg": "com.google.android.youtube", "sessionTag": "yt", "title": "Random Vlog", "artist": "Some Channel", "durationMs": 600000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }
+      ]
+    },
+    { "atElapsedMs": 10000, "tickOnly": true }
+  ],
+  "expectedNowPlaying": [],
+  "expectedListens": []
+}

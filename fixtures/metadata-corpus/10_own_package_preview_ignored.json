@@ -1,0 +1,17 @@
+{
+  "name": "10_own_package_preview_ignored",
+  "description": "R6: Undertone's own package preview audio must never appear as the user's own listening activity.",
+  "ownPackageName": "app.undertone",
+  "youtubeOptIn": false,
+  "steps": [
+    {
+      "atElapsedMs": 0,
+      "sessions": [
+        { "pkg": "app.undertone", "sessionTag": "preview", "title": "Friend Track Preview", "artist": "Some Artist", "durationMs": 30000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }
+      ]
+    },
+    { "atElapsedMs": 15000, "tickOnly": true }
+  ],
+  "expectedNowPlaying": [],
+  "expectedListens": []
+}

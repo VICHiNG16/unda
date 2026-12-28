@@ -1,0 +1,18 @@
+{
+  "name": "06_pause_timeout_10m",
+  "description": "R7: Pausing for more than 10 minutes transitions session to Idle and emits Stopped.",
+  "ownPackageName": "app.undertone",
+  "youtubeOptIn": false,
+  "steps": [
+    { "atElapsedMs": 0, "sessions": [{ "pkg": "com.apple.android.music", "sessionTag": "am1", "title": "Starboy", "artist": "The Weeknd", "durationMs": 230000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }] },
+    { "atElapsedMs": 2500, "tickOnly": true },
+    { "atElapsedMs": 10000, "sessions": [{ "pkg": "com.apple.android.music", "sessionTag": "am1", "title": "Starboy", "artist": "The Weeknd", "durationMs": 230000, "playbackStateCode": 2, "positionMs": 10000, "speed": 0.0 }] },
+    { "atElapsedMs": 610000, "tickOnly": true }
+  ],
+  "expectedNowPlaying": [
+    { "kind": "PLAYING", "pkg": "com.apple.android.music", "artist": "The Weeknd", "title": "Starboy" },
+    { "kind": "PAUSED", "pkg": "com.apple.android.music", "artist": "The Weeknd", "title": "Starboy" },
+    { "kind": "STOPPED" }
+  ],
+  "expectedListens": []
+}

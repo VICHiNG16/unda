@@ -1,0 +1,378 @@
+{
+  "rawKeyVectors": [
+    {
+      "artist": "Drake",
+      "title": "God's Plan",
+      "expectedHex": "a1002eace03f21fefeb0b2d72ea934b6909a1b57a3e230c238ced337b7278a3a"
+    },
+    {
+      "artist": "  Drake   ",
+      "title": "  God's   Plan\t\n",
+      "expectedHex": "a1002eace03f21fefeb0b2d72ea934b6909a1b57a3e230c238ced337b7278a3a"
+    },
+    {
+      "artist": "Ｄｒａｋｅ",
+      "title": "God’s Plan",
+      "expectedHex": "321234e980566d01ec54cd35e546ea39a76227562d7cad06886cd7f2455fc35d"
+    },
+    {
+      "artist": "Subcarpați",
+      "title": "Pank",
+      "expectedHex": "2573f57290ac01eae109242c4574c711e8eee4a784655724a4db88699aed3b59"
+    },
+    {
+      "artist": "Șuie Paparude",
+      "title": "Soundcheck",
+      "expectedHex": "fdbe825080dc60b8215dd85bf9e28476e45a98ec4fdfe54f35d0f3431efc3e73"
+    },
+    {
+      "artist": "The Weeknd",
+      "title": "Blinding Lights",
+      "expectedHex": "7b5c7c15d907c4cfbb38e2ce31764afb3e2923b2ebf66f6e147486e98e3dc89a"
+    },
+    {
+      "artist": "Daft Punk",
+      "title": "One More Time",
+      "expectedHex": "613620ab9da93225d6e78946b4ccd34686e4dcc9b730d1ade5c2c2ff467a683d"
+    },
+    {
+      "artist": "Simon & Garfunkel",
+      "title": "The Sound of Silence",
+      "expectedHex": "bd477f8879d759f3ccd98fccf3e818150a55144613e8096fb6f831a4535b0603"
+    },
+    {
+      "artist": "Florence + The Machine",
+      "title": "Dog Days Are Over",
+      "expectedHex": "9142722b8ce95e4b22c9b438c6e9eeeaf697fdeb83d419c726ca69b1113aeb65"
+    },
+    {
+      "artist": "U2",
+      "title": "With or Without You",
+      "expectedHex": "e0a2ab1862f42c60ff59c4a83a18e2d0c9ad36360357ba7f0db193a079ab2a2f"
+    },
+    {
+      "artist": "Кино",
+      "title": "Группа крови",
+      "expectedHex": "b0a970d44fb329bc79925a3ba2da34fc0db592bc33db76f18cecbb1388bae893"
+    },
+    {
+      "artist": "米津玄師",
+      "title": "Lemon",
+      "expectedHex": "22443c0d8dab2913cd5d2dc05c57a5926886c23487a98969d4657b5da721c875"
+    }
+  ],
+  "normalizationVectors": [
+    {
+      "name": "official_video_bracketed",
+      "artist": "Drake",
+      "title": "God's Plan (Official Video)",
+      "sourcePkg": "com.google.android.apps.youtube.music",
+      "expected": {
+        "artistQuery": "Drake",
+        "titleBase": "God's Plan",
+        "versionTag": null,
+        "featured": []
+      }
+    },
+    {
+      "name": "official_audio_square_brackets",
+      "artist": "The Weeknd",
+      "title": "Blinding Lights [Official Audio]",
+      "sourcePkg": "com.google.android.apps.youtube.music",
+      "expected": {
+        "artistQuery": "The Weeknd",
+        "titleBase": "Blinding Lights",
+        "versionTag": null,
+        "featured": []
+      }
+    },
+    {
+      "name": "lyrics_and_4k",
+      "artist": "Tame Impala",
+      "title": "The Less I Know The Better (Lyrics) [4K]",
+      "sourcePkg": "com.google.android.youtube",
+      "expected": {
+        "artistQuery": "Tame Impala",
+        "titleBase": "The Less I Know The Better",
+        "versionTag": null,
+        "featured": []
+      }
+    },
+    {
+      "name": "youtube_topic_suffix",
+      "artist": "Adele - Topic",
+      "title": "Hello",
+      "sourcePkg": "com.google.android.apps.youtube.music",
+      "expected": {
+        "artistQuery": "Adele",
+        "titleBase": "Hello",
+        "versionTag": null,
+        "featured": []
+      }
+    },
+    {
+      "name": "youtube_vevo_suffix",
+      "artist": "ColdplayVEVO",
+      "title": "Coldplay - Viva La Vida (Official Music Video)",
+      "sourcePkg": "com.google.android.youtube",
+      "expected": {
+        "artistQuery": "Coldplay",
+        "titleBase": "Viva La Vida",
+        "versionTag": null,
+        "featured": []
+      }
+    },
+    {
+      "name": "remastered_dash",
+      "artist": "Pink Floyd",
+      "title": "Time - 2011 Remastered Version",
+      "sourcePkg": "com.spotify.music",
+      "expected": {
+        "artistQuery": "Pink Floyd",
+        "titleBase": "Time",
+        "versionTag": null,
+        "featured": []
+      }
+    },
+    {
+      "name": "remastered_parens",
+      "artist": "Queen",
+      "title": "Bohemian Rhapsody (Remastered 2011)",
+      "sourcePkg": "com.spotify.music",
+      "expected": {
+        "artistQuery": "Queen",
+        "titleBase": "Bohemian Rhapsody",
+        "versionTag": null,
+        "featured": []
+      }
+    },
+    {
+      "name": "with_in_title_must_not_strip",
+      "artist": "U2",
+      "title": "With or Without You",
+      "sourcePkg": "com.spotify.music",
+      "expected": {
+        "artistQuery": "U2",
+        "titleBase": "With or Without You",
+        "versionTag": null,
+        "featured": []
+      }
+    },
+    {
+      "name": "ampersand_artist_preserved",
+      "artist": "Simon & Garfunkel",
+      "title": "The Sound of Silence (Audio)",
+      "sourcePkg": "com.spotify.music",
+      "expected": {
+        "artistQuery": "Simon & Garfunkel",
+        "titleBase": "The Sound of Silence",
+        "versionTag": null,
+        "featured": []
+      }
+    },
+    {
+      "name": "plus_artist_preserved",
+      "artist": "Florence + The Machine",
+      "title": "Dog Days Are Over",
+      "sourcePkg": "com.apple.android.music",
+      "expected": {
+        "artistQuery": "Florence + The Machine",
+        "titleBase": "Dog Days Are Over",
+        "versionTag": null,
+        "featured": []
+      }
+    },
+    {
+      "name": "feat_bracketed_extracted",
+      "artist": "Daft Punk",
+      "title": "Get Lucky (feat. Pharrell Williams)",
+      "sourcePkg": "com.spotify.music",
+      "expected": {
+        "artistQuery": "Daft Punk",
+        "titleBase": "Get Lucky",
+        "versionTag": null,
+        "featured": ["Pharrell Williams"]
+      }
+    },
+    {
+      "name": "with_bracketed_extracted",
+      "artist": "Drake",
+      "title": "Jimmy Cooks [with 21 Savage]",
+      "sourcePkg": "com.spotify.music",
+      "expected": {
+        "artistQuery": "Drake",
+        "titleBase": "Jimmy Cooks",
+        "versionTag": null,
+        "featured": ["21 Savage"]
+      }
+    },
+    {
+      "name": "feat_inline_extracted",
+      "artist": "Travis Scott",
+      "title": "SICKO MODE ft. Drake",
+      "sourcePkg": "com.soundcloud.android",
+      "expected": {
+        "artistQuery": "Travis Scott",
+        "titleBase": "SICKO MODE",
+        "versionTag": null,
+        "featured": ["Drake"]
+      }
+    },
+    {
+      "name": "live_version_preserved",
+      "artist": "Nirvana",
+      "title": "Smells Like Teen Spirit (Live)",
+      "sourcePkg": "com.spotify.music",
+      "expected": {
+        "artistQuery": "Nirvana",
+        "titleBase": "Smells Like Teen Spirit",
+        "versionTag": "Live",
+        "featured": []
+      }
+    },
+    {
+      "name": "sped_up_version_preserved",
+      "artist": "SZA",
+      "title": "Kill Bill (Sped Up)",
+      "sourcePkg": "com.google.android.apps.youtube.music",
+      "expected": {
+        "artistQuery": "SZA",
+        "titleBase": "Kill Bill",
+        "versionTag": "Sped Up",
+        "featured": []
+      }
+    },
+    {
+      "name": "radio_edit_preserved",
+      "artist": "Daft Punk",
+      "title": "Get Lucky - Radio Edit",
+      "sourcePkg": "com.spotify.music",
+      "expected": {
+        "artistQuery": "Daft Punk",
+        "titleBase": "Get Lucky",
+        "versionTag": "Radio Edit",
+        "featured": []
+      }
+    },
+    {
+      "name": "newpipe_artist_title_split",
+      "artist": "Arctic Monkeys Official",
+      "title": "Arctic Monkeys - Do I Wanna Know? (Official Video)",
+      "sourcePkg": "org.schabi.newpipe",
+      "expected": {
+        "artistQuery": "Arctic Monkeys",
+        "titleBase": "Do I Wanna Know?",
+        "versionTag": null,
+        "featured": []
+      }
+    },
+    {
+      "name": "smart_quotes_normalized",
+      "artist": "Drake",
+      "title": "God’s Plan",
+      "sourcePkg": "com.apple.android.music",
+      "expected": {
+        "artistQuery": "Drake",
+        "titleBase": "God's Plan",
+        "versionTag": null,
+        "featured": []
+      }
+    }
+  ],
+  "scoringVectors": [
+    {
+      "name": "exact_match_high_score",
+      "source": { "artist": "Drake", "title": "God's Plan", "durationMs": 198973, "sourcePkg": "com.spotify.music" },
+      "candidates": [
+        { "id": "c1", "artist": "Drake", "contributors": ["Drake"], "title": "God's Plan", "durationMs": 199000 },
+        { "id": "c2", "artist": "Piano Tribute Players", "contributors": [], "title": "God's Plan (In the Style of Drake)", "durationMs": 199000 }
+      ],
+      "expectedWinnerId": "c1",
+      "minScore": 0.95
+    },
+    {
+      "name": "karaoke_tribute_rejected",
+      "source": { "artist": "Adele", "title": "Hello", "durationMs": 295000, "sourcePkg": "com.spotify.music" },
+      "candidates": [
+        { "id": "k1", "artist": "Karaoke Singers", "contributors": [], "title": "Hello (Originally Performed by Adele) - Made Famous By Adele", "durationMs": 295000 },
+        { "id": "k2", "artist": "Adele", "contributors": [], "title": "Hello (Tribute Version)", "durationMs": 295000 }
+      ],
+      "expectedWinnerId": null,
+      "maxScore": 0.81
+    },
+    {
+      "name": "remix_vs_original_mismatch_penalized",
+      "source": { "artist": "Dua Lipa", "title": "Levitating (Remix)", "durationMs": 203000, "sourcePkg": "com.spotify.music" },
+      "candidates": [
+        { "id": "orig", "artist": "Dua Lipa", "contributors": [], "title": "Levitating", "durationMs": 203000 },
+        { "id": "rmx", "artist": "Dua Lipa", "contributors": ["DaBaby"], "title": "Levitating (Remix)", "durationMs": 203000 }
+      ],
+      "expectedWinnerId": "rmx",
+      "minScore": 0.90
+    },
+    {
+      "name": "remix_rejects_original_only",
+      "source": { "artist": "Dua Lipa", "title": "Levitating (Remix)", "durationMs": 203000, "sourcePkg": "com.spotify.music" },
+      "candidates": [
+        { "id": "orig", "artist": "Dua Lipa", "contributors": [], "title": "Levitating", "durationMs": 203000 }
+      ],
+      "expectedWinnerId": null,
+      "maxScore": 0.81
+    },
+    {
+      "name": "duration_delta_selects_correct_cut",
+      "source": { "artist": "Daft Punk", "title": "Around the World", "durationMs": 429000, "sourcePkg": "com.spotify.music" },
+      "candidates": [
+        { "id": "album", "artist": "Daft Punk", "contributors": [], "title": "Around the World", "durationMs": 429500 },
+        { "id": "short", "artist": "Daft Punk", "contributors": [], "title": "Around the World", "durationMs": 240000 }
+      ],
+      "expectedWinnerId": "album",
+      "minScore": 0.95
+    },
+    {
+      "name": "contributor_artist_matches",
+      "source": { "artist": "21 Savage", "title": "Jimmy Cooks", "durationMs": 218000, "sourcePkg": "com.spotify.music" },
+      "candidates": [
+        { "id": "jc", "artist": "Drake", "contributors": ["Drake", "21 Savage"], "title": "Jimmy Cooks", "durationMs": 218300 }
+      ],
+      "expectedWinnerId": "jc",
+      "minScore": 0.95
+    },
+    {
+      "name": "romanian_diacritics_match_ascii",
+      "source": { "artist": "Subcarpati", "title": "Pank", "durationMs": 210000, "sourcePkg": "com.spotify.music" },
+      "candidates": [
+        { "id": "ro1", "artist": "Subcarpați", "contributors": ["Subcarpați"], "title": "Pank", "durationMs": 210000 }
+      ],
+      "expectedWinnerId": "ro1",
+      "minScore": 0.95
+    },
+    {
+      "name": "unknown_duration_is_neutral",
+      "source": { "artist": "The Weeknd", "title": "Starboy", "durationMs": null, "sourcePkg": "com.soundcloud.android" },
+      "candidates": [
+        { "id": "sb", "artist": "The Weeknd", "contributors": ["Daft Punk"], "title": "Starboy", "durationMs": 230000 }
+      ],
+      "expectedWinnerId": "sb",
+      "minScore": 0.90
+    },
+    {
+      "name": "completely_different_track_rejected",
+      "source": { "artist": "Radiohead", "title": "Creep", "durationMs": 238000, "sourcePkg": "com.spotify.music" },
+      "candidates": [
+        { "id": "x1", "artist": "Coldplay", "contributors": [], "title": "Yellow", "durationMs": 266000 }
+      ],
+      "expectedWinnerId": null,
+      "maxScore": 0.50
+    },
+    {
+      "name": "youtube_video_matches_clean_track",
+      "source": { "artist": "Drake - Topic", "title": "God's Plan (Official Video)", "durationMs": 199000, "sourcePkg": "com.google.android.apps.youtube.music" },
+      "candidates": [
+        { "id": "gp", "artist": "Drake", "contributors": [], "title": "God's Plan", "durationMs": 198973 }
+      ],
+      "expectedWinnerId": "gp",
+      "minScore": 0.95
+    }
+  ]
+}

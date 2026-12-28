@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome open cue ring (safe zone 24..84) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M73.94,44.70 A22,22 0 1,1 63.30,34.06"
+        android:strokeWidth="2.8"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+
+    <!-- Monochrome cue dot -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M69.56,35.44 a3.0,3.0 0 1,0 0,6.0 a3.0,3.0 0 1,0 0,-6.0 z" />
+
+    <!-- Monochrome asymmetric waveform bars -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44,47 A2.5,2.5 0 0,1 46.5,49.5 L46.5,58.5 A2.5,2.5 0 0,1 44,61 A2.5,2.5 0 0,1 41.5,58.5 L41.5,49.5 A2.5,2.5 0 0,1 44,47 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,42 A2.5,2.5 0 0,1 56.5,44.5 L56.5,63.5 A2.5,2.5 0 0,1 54,66 A2.5,2.5 0 0,1 51.5,63.5 L51.5,44.5 A2.5,2.5 0 0,1 54,42 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M64,45 A2.5,2.5 0 0,1 66.5,47.5 L66.5,60.5 A2.5,2.5 0 0,1 64,63 A2.5,2.5 0 0,1 61.5,60.5 L61.5,47.5 A2.5,2.5 0 0,1 64,45 z" />
+</vector>

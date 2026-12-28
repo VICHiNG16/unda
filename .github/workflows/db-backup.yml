@@ -1,0 +1,26 @@
+name: Nightly Encrypted DB Backup
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.SUPABASE_DB_URL != '' }}
+    steps:
+      - name: Install pg_dump and age
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client age
+      - name: Dump and encrypt
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
+        run: |
+          pg_dump "$DB_URL" --format=custom --no-owner | age -r "$AGE_RECIPIENT" -o "undertone-$(date +%F).dump.age"
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-${{ github.run_id }}
+          path: "*.dump.age"
+          retention-days: 30

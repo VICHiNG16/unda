@@ -1,0 +1,941 @@
+package app.undertone.core.data.repository
+
+import android.content.Context
+import app.undertone.core.data.demo.DemoSeedData
+import app.undertone.core.data.local.CachedFeedEntity
+import app.undertone.core.data.local.FeedCacheDao
+import app.undertone.core.data.local.OutboxDao
+import app.undertone.core.data.local.PackageOverrideDao
+import app.undertone.core.data.local.PackageOverrideEntity
+import app.undertone.core.data.local.UserPreferencesDataSource
+import app.undertone.core.data.supabase.AuthCallbackParser
+import app.undertone.core.data.supabase.ParsedAuthInput
+import app.undertone.core.data.supabase.SupabaseOutboxTransport
+import app.undertone.core.data.supabase.SupabaseProvider
+import app.undertone.core.data.sync.OutboxFlushCoordinator
+import app.undertone.core.data.sync.OutboxSyncWorker
+import app.undertone.core.domain.FeedStatusCalculator
+import app.undertone.core.domain.repository.AuthRepository
+import app.undertone.core.domain.repository.FeedRepository
+import app.undertone.core.domain.repository.FriendsRepository
+import app.undertone.core.domain.repository.OutboxRepository
+import app.undertone.core.domain.repository.SettingsRepository
+import app.undertone.core.model.AppRemoteConfig
+import app.undertone.core.model.CompletedListen
+import app.undertone.core.model.FeedItem
+import app.undertone.core.model.FeedPage
+import app.undertone.core.model.FeedReactionSummary
+import app.undertone.core.model.FriendRequestItem
+import app.undertone.core.model.FriendSummary
+import app.undertone.core.model.NowPlayingEmission
+import app.undertone.core.model.TrackSummary
+import app.undertone.core.model.UserPrivacySettings
+import app.undertone.core.model.UserProfile
+import app.undertone.core.model.UserProfileDetail
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.OtpType
+import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.providers.Google
+import app.undertone.core.model.ArtistStat
+import app.undertone.core.model.ListenHistoryItem
+import app.undertone.core.model.PlatformStat
+import app.undertone.core.model.ScrobbleMode
+import app.undertone.core.model.TopTrackStat
+import app.undertone.core.model.UserListeningStats
+import io.github.jan.supabase.auth.providers.builtin.Email
+import io.github.jan.supabase.auth.providers.builtin.IDToken
+import io.github.jan.supabase.auth.providers.builtin.OTP
+import io.github.jan.supabase.auth.status.SessionStatus
+import io.github.jan.supabase.functions.functions
+import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.rpc
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.datetime.Instant
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+class OutboxRepositoryImpl(
+    context: Context,
+    outboxDao: OutboxDao,
+    prefs: UserPreferencesDataSource,
+    supabaseClient: SupabaseClient?,
+) : OutboxRepository {
+    private val coordinator = OutboxFlushCoordinator(
+        dao = outboxDao,
+        transport = SupabaseOutboxTransport(supabaseClient),
+        deviceIdProvider = { prefs.getOrCreateDeviceId() },
+        seqProvider = { prefs.nextDeviceSeq() },
+        scheduleBackgroundRetry = { OutboxSyncWorker.enqueue(context) },
+    )
+
+    override suspend fun enqueueNowPlaying(emission: NowPlayingEmission) {
+        coordinator.enqueueNowPlaying(emission)
+    }
+
+    override suspend fun enqueueListen(listen: CompletedListen, playedAtEpochMs: Long) {
+        coordinator.enqueueListen(listen, playedAtEpochMs)
+    }
+
+    override suspend fun flushNow(): Boolean = coordinator.flushNow()
+}
+
+class AuthRepositoryImpl(
+    private val client: SupabaseClient?,
+    private val prefs: UserPreferencesDataSource? = null,
+) : AuthRepository {
+    private val localDemoUser = MutableStateFlow<UserProfile?>(null)
+    private val profileRefreshTrigger = MutableStateFlow(0)
+
+    override val isBackendConfigured: Boolean get() = SupabaseProvider.isConfigured && client != null
+
+    override val currentUser: Flow<UserProfile?> =
+        client?.let { sb ->
+            combine(sb.auth.sessionStatus, profileRefreshTrigger) { status, _ -> status }.map { status ->
+                when (status) {
+                    is SessionStatus.Authenticated -> {
+                        val user = status.session.user
+                        if (user != null) {
+                            val profile = runCatching {
+                                sb.from("profiles")
+                                    .select { filter { eq("id", user.id) } }
+                                    .decodeSingleOrNull<ProfileDto>()
+                            }.getOrNull()
+                            if (profile != null) {
+                                UserProfile(
+                                    id = profile.id,
+                                    username = profile.username,
+                                    displayName = profile.displayName,
+                                    sharing = profile.sharing == 1,
+                                    ghostUntilEpochMs = profile.ghostUntil?.let {
+                                        runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull()
+                                    },
+                                    historyDays = profile.historyDays,
+                                )
+                            } else {
+                                UserProfile(
+                                    id = user.id,
+                                    username = user.email?.substringBefore("@").orEmpty().ifBlank { "user" },
+                                    displayName = null,
+                                )
+                            }
+                        } else null
+                    }
+                    else -> null
+                }
+            }
+        } ?: localDemoUser
+
+    private fun <T> Result<T>.mapAuthError(): Result<T> = fold(
+        onSuccess = { Result.success(it) },
+        onFailure = { Result.failure(IllegalStateException(AuthCallbackParser.friendlyErrorMessage(it), it)) },
+    )
+
+    override suspend fun signUpWithEmailPassword(
+        email: String,
+        password: String,
+        username: String?,
+    ): Result<Boolean> = runCatching {
+        val sb = client ?: error("Supabase backend is not configured in local.properties")
+        val trimmedEmail = email.trim()
+        val trimmedUsername = username?.trim()
+        val response = sb.functions.invoke(
+            "register-account",
+            buildJsonObject {
+                put("email", trimmedEmail)
+                put("password", password)
+                if (!trimmedUsername.isNullOrBlank()) {
+                    put("username", trimmedUsername)
+                }
+            },
+        )
+        if (!response.status.isSuccess()) {
+            error(response.bodyAsText())
+        }
+        sb.auth.signInWith(Email) {
+            this.email = trimmedEmail
+            this.password = password
+        }
+        prefs?.setDemoModeEnabled(false)
+        profileRefreshTrigger.value += 1
+        true
+    }.mapAuthError()
+
+    override suspend fun signInWithEmailPassword(email: String, password: String): Result<Unit> = runCatching {
+        val sb = client ?: error("Supabase backend is not configured in local.properties")
+        sb.auth.signInWith(Email) {
+            this.email = email.trim()
+            this.password = password
+        }
+        prefs?.setDemoModeEnabled(false)
+        profileRefreshTrigger.value += 1
+    }.mapAuthError()
+
+    override suspend fun requestEmailOtp(email: String): Result<Unit> = runCatching {
+        val sb = client ?: error("Supabase backend is not configured in local.properties")
+        sb.auth.signInWith(OTP, redirectUrl = AuthCallbackParser.REDIRECT_URL) {
+            this.email = email.trim()
+        }
+    }.mapAuthError()
+
+    override suspend fun verifyEmailOtp(email: String, token: String): Result<Unit> = runCatching {
+        val sb = client ?: error("Supabase backend is not configured in local.properties")
+        when (val parsed = AuthCallbackParser.parse(token)) {
+            is ParsedAuthInput.SessionTokens -> {
+                sb.auth.importAuthToken(
+                    accessToken = parsed.accessToken,
+                    refreshToken = parsed.refreshToken,
+                    retrieveUser = true,
+                    autoRefresh = true,
+                )
+            }
+            is ParsedAuthInput.VerifyTokenHash -> {
+                sb.auth.verifyEmailOtp(type = parsed.otpType, tokenHash = parsed.tokenHash)
+            }
+            is ParsedAuthInput.PlainOtpCode -> {
+                val trimmedEmail = email.trim()
+                val types = listOf(OtpType.Email.EMAIL, OtpType.Email.SIGNUP, OtpType.Email.MAGIC_LINK)
+                var lastError: Throwable? = null
+                var verified = false
+                for (t in types) {
+                    val attempt = runCatching {
+                        sb.auth.verifyEmailOtp(type = t, email = trimmedEmail, token = parsed.code)
+                    }
+                    if (attempt.isSuccess) {
+                        verified = true
+                        break
+                    }
+                    lastError = attempt.exceptionOrNull()
+                }
+                if (!verified) {
+                    throw lastError ?: IllegalStateException("Invalid OTP code.")
+                }
+            }
+        }
+        prefs?.setDemoModeEnabled(false)
+        profileRefreshTrigger.value += 1
+    }.mapAuthError()
+
+    override suspend fun signInWithGoogleOAuth(): Result<Unit> = runCatching {
+        val sb = client ?: error("Supabase backend is not configured in local.properties")
+        sb.auth.signInWith(Google, redirectUrl = AuthCallbackParser.REDIRECT_URL)
+    }.mapAuthError()
+
+    override suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String?): Result<Unit> = runCatching {
+        val sb = client ?: error("Supabase backend is not configured in local.properties")
+        sb.auth.signInWith(IDToken) {
+            this.idToken = idToken
+            provider = Google
+            nonce = rawNonce
+        }
+        prefs?.setDemoModeEnabled(false)
+        profileRefreshTrigger.value += 1
+    }.mapAuthError()
+
+    override suspend fun checkUsernameAvailable(username: String): Result<Boolean> = runCatching {
+        val sb = client ?: return@runCatching username.matches(Regex("^[a-zA-Z0-9_.]{3,24}$"))
+        sb.postgrest.rpc("check_username_available", buildJsonObject { put("p_username", username) })
+            .decodeAs<Boolean>()
+    }
+
+    override suspend fun completeProfile(username: String, displayName: String?): Result<UserProfile> = runCatching {
+        val sb = client ?: run {
+            val u = DemoSeedData.me.copy(username = username.lowercase(), displayName = displayName)
+            localDemoUser.value = u
+            return@runCatching u
+        }
+        val dto = sb.postgrest.rpc(
+            "ensure_profile",
+            buildJsonObject {
+                put("p_username", username)
+                if (displayName != null) put("p_display_name", displayName)
+            },
+        ).decodeAs<ProfileDto>()
+        profileRefreshTrigger.value += 1
+        UserProfile(
+            id = dto.id,
+            username = dto.username,
+            displayName = dto.displayName,
+            sharing = dto.sharing == 1,
+            historyDays = dto.historyDays,
+        )
+    }.mapAuthError()
+
+    override suspend fun signOut(): Result<Unit> = runCatching {
+        client?.auth?.signOut()
+        localDemoUser.value = null
+    }
+
+    override suspend fun deleteAccount(): Result<Unit> = runCatching {
+        val sb = client ?: return@runCatching
+        sb.functions.invoke("delete-account")
+        runCatching { sb.auth.signOut(io.github.jan.supabase.auth.SignOutScope.LOCAL) }
+        localDemoUser.value = null
+    }
+
+    override suspend fun exportMyData(): Result<String> = runCatching {
+        val sb = client ?: return@runCatching "{\"mode\":\"demo\",\"note\":\"No server data available.\"}"
+        sb.postgrest.rpc("export_my_data").data
+    }
+}
+
+@Serializable
+private data class ProfileDto(
+    val id: String,
+    val username: String,
+    @SerialName("display_name") val displayName: String? = null,
+    val sharing: Int = 1,
+    @SerialName("ghost_until") val ghostUntil: String? = null,
+    @SerialName("history_days") val historyDays: Int = 30,
+)
+
+@Serializable
+private data class FeedReactionRowDto(
+    @SerialName("target_user_id") val targetUserId: String,
+    @SerialName("raw_key_hex") val rawKeyHex: String,
+    @SerialName("sender_id") val senderId: String,
+    @SerialName("sender_username") val senderUsername: String = "",
+    val emoji: String = "",
+)
+
+@Serializable
+private data class FeedRowDto(
+    @SerialName("user_id") val userId: String,
+    val username: String,
+    @SerialName("display_name") val displayName: String? = null,
+    @SerialName("avatar_path") val avatarPath: String? = null,
+    @SerialName("track_id") val trackId: String? = null,
+    val title: String,
+    val artist: String,
+    val album: String? = null,
+    @SerialName("cover_url") val coverUrl: String? = null,
+    @SerialName("duration_ms") val durationMs: Long? = null,
+    @SerialName("deezer_id") val deezerId: Long? = null,
+    @SerialName("itunes_id") val itunesId: Long? = null,
+    @SerialName("itunes_track_url") val itunesTrackUrl: String? = null,
+    val isrc: String? = null,
+    @SerialName("raw_key_hex") val rawKeyHex: String = "",
+    @SerialName("source_app") val sourceApp: String = "other",
+    val state: Int = 0,
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("expected_end_at") val expectedEndAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String,
+    @SerialName("server_now") val serverNow: String,
+)
+
+@Serializable
+private data class AppConfigDto(
+    @SerialName("min_supported_version") val minSupportedVersion: Int = 1,
+    @SerialName("kill_switch") val killSwitch: Boolean = false,
+    @SerialName("kill_switch_message") val killSwitchMessage: String? = null,
+)
+
+private fun FeedRowDto.toFeedItem(serverNowMs: Long): FeedItem {
+    val started = runCatching { Instant.parse(startedAt).toEpochMilliseconds() }.getOrDefault(serverNowMs)
+    val expectedEnd = expectedEndAt?.let { runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull() }
+    val updated = runCatching { Instant.parse(updatedAt).toEpochMilliseconds() }.getOrDefault(serverNowMs)
+    return FeedStatusCalculator.enrich(
+        item = FeedItem(
+            userId = userId,
+            username = username,
+            displayName = displayName,
+            avatarUrl = avatarPath,
+            track = TrackSummary(
+                id = trackId,
+                title = title,
+                artist = artist,
+                album = album,
+                coverUrl = coverUrl,
+                durationMs = durationMs,
+                deezerId = deezerId,
+                itunesId = itunesId,
+                isrc = isrc,
+                itunesTrackUrl = itunesTrackUrl,
+            ),
+            rawKeyHex = rawKeyHex,
+            sourceApp = sourceApp,
+            stateCode = state,
+            startedAtEpochMs = started,
+            expectedEndAtEpochMs = expectedEnd,
+            updatedAtEpochMs = updated,
+        ),
+        serverNowEpochMs = serverNowMs,
+    )
+}
+
+private fun <T> Result<T>.mapSocialError(): Result<T> = fold(
+    onSuccess = { Result.success(it) },
+    onFailure = { err ->
+        val m = err.message.orEmpty().lowercase()
+        val friendly = when {
+            "cannot_friend_self" in m -> "You cannot send a friend request to yourself."
+            "already_friends" in m -> "You are already friends."
+            "cannot_accept_own_request" in m -> "You sent this request. Waiting for your friend to accept."
+            "invalid_or_expired_invite" in m -> "This invite code is invalid or has expired."
+            "user_not_found" in m -> "User not found."
+            "blocked" in m -> "Action unavailable."
+            else -> err.message?.lineSequence()?.firstOrNull()?.take(160) ?: "Something went wrong."
+        }
+        Result.failure(IllegalStateException(friendly, err))
+    },
+)
+
+class FeedRepositoryImpl(
+    private val client: SupabaseClient?,
+    private val feedCacheDao: FeedCacheDao,
+    private val prefs: UserPreferencesDataSource,
+) : FeedRepository {
+    override suspend fun getFeed(): Result<FeedPage> = getFeedInternal(sinceEpochMs = null)
+
+    override suspend fun getFeedChanges(sinceEpochMs: Long): Result<FeedPage> =
+        getFeedInternal(sinceEpochMs = sinceEpochMs)
+
+    private suspend fun getFeedInternal(sinceEpochMs: Long?): Result<FeedPage> = runCatching {
+        val sb = client
+        val demo = prefs.demoModeEnabled.first()
+        if (sb == null || demo || sb.auth.currentUserOrNull() == null) {
+            return@runCatching DemoSeedData.buildDemoFeed()
+        }
+
+        val rows = if (sinceEpochMs == null) {
+            sb.postgrest.rpc("get_feed").decodeList<FeedRowDto>()
+        } else {
+            sb.postgrest.rpc(
+                "get_feed_changes",
+                buildJsonObject { put("p_since", Instant.fromEpochMilliseconds(sinceEpochMs).toString()) },
+            ).decodeList<FeedRowDto>()
+        }
+
+        val serverNow = rows.firstOrNull()?.serverNow?.let { Instant.parse(it).toEpochMilliseconds() }
+            ?: System.currentTimeMillis()
+
+        val mapped = rows.map { dto -> dto.toFeedItem(serverNow) }
+        if (mapped.isNotEmpty()) {
+            feedCacheDao.upsertAll(mapped.map { it.toEntity() })
+        }
+
+        val cached = if (sinceEpochMs != null) {
+            feedCacheDao.getAll().map { FeedStatusCalculator.enrich(it.toFeedItem(), serverNow) }
+        } else {
+            mapped
+        }
+        val uid = sb.auth.currentUserOrNull()?.id.orEmpty()
+        val withReactions = if (cached.isNotEmpty()) {
+            val targetIds = cached.map { it.userId }.distinct()
+            val rxRows = runCatching {
+                sb.postgrest.rpc(
+                    "get_feed_reactions",
+                    buildJsonObject {
+                        put("p_target_users", kotlinx.serialization.json.JsonArray(targetIds.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                    },
+                ).decodeList<FeedReactionRowDto>()
+            }.getOrDefault(emptyList())
+            val rxByKey = rxRows.groupBy { "${it.targetUserId}::${it.rawKeyHex.lowercase()}" }
+            cached.map { item ->
+                val list = rxByKey["${item.userId}::${item.rawKeyHex.lowercase()}"].orEmpty()
+                val summaries = list.groupBy { it.emoji }.map { (emoji, group) ->
+                    FeedReactionSummary(
+                        emoji = emoji,
+                        count = group.size,
+                        reactedByMe = group.any { it.senderId == uid },
+                        senderUsernames = group.map { it.senderUsername },
+                    )
+                }
+                item.copy(reactions = summaries)
+            }
+        } else {
+            cached
+        }
+        FeedPage(items = withReactions, serverNowEpochMs = serverNow, isDemo = false)
+    }
+
+    override suspend fun toggleReaction(
+        targetUserId: String,
+        rawKeyHex: String,
+        emoji: String,
+    ): Result<String> = runCatching {
+        val sb = client ?: return@runCatching emoji
+        if (prefs.demoModeEnabled.first() || sb.auth.currentUserOrNull() == null) {
+            return@runCatching emoji
+        }
+        sb.postgrest.rpc(
+            "toggle_feed_reaction",
+            buildJsonObject {
+                put("p_target_user", targetUserId)
+                put("p_raw_key_hex", rawKeyHex)
+                put("p_emoji", emoji)
+            },
+        ).decodeAs<String>()
+    }.mapSocialError()
+
+    override suspend fun reportWrongMatch(
+        rawKeyHex: String,
+        rawArtist: String,
+        rawTitle: String,
+        reportedTrackId: String?,
+        note: String,
+    ): Result<Unit> = runCatching {
+        val sb = client ?: return@runCatching
+        sb.postgrest.rpc(
+            "report_wrong_match",
+            buildJsonObject {
+                put("p_raw_key_hex", rawKeyHex)
+                put("p_raw_artist", rawArtist)
+                put("p_raw_title", rawTitle)
+                if (reportedTrackId != null) put("p_reported_track_id", reportedTrackId)
+                put("p_note", note)
+            },
+        )
+    }
+
+    override suspend fun getRemoteConfig(): Result<AppRemoteConfig> = runCatching {
+        val sb = client ?: return@runCatching AppRemoteConfig()
+        val cfg = sb.from("app_config").select().decodeSingleOrNull<AppConfigDto>()
+        AppRemoteConfig(
+            minSupportedVersion = cfg?.minSupportedVersion ?: 1,
+            killSwitch = cfg?.killSwitch ?: false,
+            killSwitchMessage = cfg?.killSwitchMessage,
+        )
+    }
+
+    private fun FeedItem.toEntity() = CachedFeedEntity(
+        userId = userId,
+        username = username,
+        displayName = displayName,
+        avatarUrl = avatarUrl,
+        trackId = track.id,
+        title = track.title,
+        artist = track.artist,
+        album = track.album,
+        coverUrl = track.coverUrl,
+        durationMs = track.durationMs,
+        deezerId = track.deezerId,
+        itunesId = track.itunesId,
+        itunesTrackUrl = track.itunesTrackUrl,
+        isrc = track.isrc,
+        rawKeyHex = rawKeyHex,
+        sourceApp = sourceApp,
+        stateCode = stateCode,
+        startedAtEpochMs = startedAtEpochMs,
+        expectedEndAtEpochMs = expectedEndAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+    )
+
+    private fun CachedFeedEntity.toFeedItem() = FeedItem(
+        userId = userId,
+        username = username,
+        displayName = displayName,
+        avatarUrl = avatarUrl,
+        track = TrackSummary(
+            id = trackId,
+            title = title,
+            artist = artist,
+            album = album,
+            coverUrl = coverUrl,
+            durationMs = durationMs,
+            deezerId = deezerId,
+            itunesId = itunesId,
+            isrc = isrc,
+            itunesTrackUrl = itunesTrackUrl,
+        ),
+        rawKeyHex = rawKeyHex,
+        sourceApp = sourceApp,
+        stateCode = stateCode,
+        startedAtEpochMs = startedAtEpochMs,
+        expectedEndAtEpochMs = expectedEndAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+    )
+}
+
+@Serializable
+private data class FriendRequestDto(
+    @SerialName("user_id") val userId: String,
+    val username: String,
+    @SerialName("display_name") val displayName: String? = null,
+    val incoming: Boolean,
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+private data class ProfileDetailListenDto(
+    @SerialName("played_at") val playedAt: String,
+    @SerialName("played_ms") val playedMs: Long = 0L,
+    @SerialName("source_app") val sourceApp: String = "other",
+    @SerialName("track_id") val trackId: String? = null,
+    val title: String = "",
+    val artist: String = "",
+    val album: String? = null,
+    @SerialName("cover_url") val coverUrl: String? = null,
+    @SerialName("duration_ms") val durationMs: Long? = null,
+    @SerialName("deezer_id") val deezerId: Long? = null,
+    @SerialName("itunes_id") val itunesId: Long? = null,
+    @SerialName("itunes_track_url") val itunesTrackUrl: String? = null,
+    val isrc: String? = null,
+)
+
+@Serializable
+private data class ProfileDetailArtistDto(
+    @SerialName("artist_name") val artistName: String,
+    val plays: Int = 0,
+    @SerialName("image_url") val imageUrl: String? = null,
+)
+
+@Serializable
+private data class PlatformStatDto(
+    @SerialName("source_app") val sourceApp: String = "other",
+    val plays: Int = 0,
+)
+
+@Serializable
+private data class TopTrackStatDto(
+    val plays: Int = 0,
+    @SerialName("track_id") val trackId: String? = null,
+    val title: String = "",
+    val artist: String = "",
+    val album: String? = null,
+    @SerialName("cover_url") val coverUrl: String? = null,
+    @SerialName("duration_ms") val durationMs: Long? = null,
+    @SerialName("deezer_id") val deezerId: Long? = null,
+    @SerialName("itunes_id") val itunesId: Long? = null,
+    @SerialName("itunes_track_url") val itunesTrackUrl: String? = null,
+    val isrc: String? = null,
+)
+
+@Serializable
+private data class ProfileDetailStatsDto(
+    @SerialName("total_listens") val totalListens: Int = 0,
+    @SerialName("total_listen_ms") val totalListenMs: Long = 0L,
+    @SerialName("unique_tracks") val uniqueTracks: Int = 0,
+    @SerialName("unique_artists") val uniqueArtists: Int = 0,
+    @SerialName("streak_days") val streakDays: Int = 0,
+    @SerialName("platform_breakdown") val platformBreakdown: List<PlatformStatDto> = emptyList(),
+    @SerialName("top_tracks") val topTracks: List<TopTrackStatDto> = emptyList(),
+)
+
+@Serializable
+private data class ProfileDetailDto(
+    val profile: ProfileDto,
+    @SerialName("is_friend") val isFriend: Boolean = false,
+    @SerialName("now_playing") val nowPlaying: FeedRowDto? = null,
+    @SerialName("recent_listens") val recentListens: List<ProfileDetailListenDto> = emptyList(),
+    @SerialName("top_artists") val topArtists: List<ProfileDetailArtistDto> = emptyList(),
+    val stats: ProfileDetailStatsDto? = null,
+)
+
+class FriendsRepositoryImpl(
+    private val client: SupabaseClient?,
+    private val prefs: UserPreferencesDataSource,
+) : FriendsRepository {
+    override suspend fun listFriends(): Result<List<FriendSummary>> = runCatching {
+        val sb = client
+        if (sb == null || prefs.demoModeEnabled.first() || sb.auth.currentUserOrNull() == null) {
+            return@runCatching DemoSeedData.friends
+        }
+        val uid = sb.auth.currentUserOrNull()!!.id
+        val rows = sb.from("friend_edges")
+            .select { filter { eq("user_id", uid) } }
+            .decodeList<JsonObject>()
+        val friendIds = rows.mapNotNull { it["friend_id"]?.toString()?.trim('"') }
+        if (friendIds.isEmpty()) return@runCatching emptyList()
+        sb.from("profiles")
+            .select { filter { isIn("id", friendIds) } }
+            .decodeList<ProfileDto>()
+            .map { FriendSummary(it.id, it.username, it.displayName) }
+    }
+
+    override suspend fun listRequests(): Result<List<FriendRequestItem>> = runCatching {
+        val sb = client
+        if (sb == null || prefs.demoModeEnabled.first() || sb.auth.currentUserOrNull() == null) {
+            return@runCatching DemoSeedData.pendingRequests
+        }
+        sb.postgrest.rpc("get_friend_requests")
+            .decodeList<FriendRequestDto>()
+            .map { dto ->
+                FriendRequestItem(
+                    userId = dto.userId,
+                    username = dto.username,
+                    displayName = dto.displayName,
+                    incoming = dto.incoming,
+                    createdAtEpochMs = dto.createdAt?.let {
+                        runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrDefault(0L)
+                    } ?: 0L,
+                )
+            }
+    }
+
+    override suspend fun searchUsers(query: String): Result<List<FriendSummary>> = runCatching {
+        val q = query.trim()
+        if (q.length < 2) return@runCatching emptyList()
+        val sb = client
+        if (sb == null || prefs.demoModeEnabled.first() || sb.auth.currentUserOrNull() == null) {
+            return@runCatching DemoSeedData.friends.filter {
+                it.username.contains(q, ignoreCase = true) ||
+                    it.displayName.orEmpty().contains(q, ignoreCase = true)
+            }
+        }
+        val safe = q.replace(Regex("[%_,()]"), "")
+        if (safe.length < 2) return@runCatching emptyList()
+        sb.from("profiles")
+            .select {
+                filter {
+                    or {
+                        ilike("username", "%$safe%")
+                        ilike("display_name", "%$safe%")
+                    }
+                }
+                limit(20)
+            }
+            .decodeList<ProfileDto>()
+            .map { FriendSummary(it.id, it.username, it.displayName) }
+    }
+
+    override suspend fun sendFriendRequest(username: String): Result<Unit> = runCatching {
+        val sb = client ?: return@runCatching
+        sb.postgrest.rpc("send_friend_request", buildJsonObject { put("p_username", username) })
+    }.mapSocialError()
+
+    override suspend fun respondFriendRequest(userId: String, accept: Boolean): Result<Unit> = runCatching {
+        val sb = client ?: return@runCatching
+        sb.postgrest.rpc(
+            "respond_friend_request",
+            buildJsonObject {
+                put("p_other_user", userId)
+                put("p_accept", accept)
+            },
+        )
+    }.mapSocialError()
+
+    override suspend fun removeFriend(userId: String): Result<Unit> = runCatching {
+        val sb = client ?: return@runCatching
+        sb.postgrest.rpc("remove_friend", buildJsonObject { put("p_friend_id", userId) })
+    }.mapSocialError()
+
+    override suspend fun blockUser(userId: String): Result<Unit> = runCatching {
+        val sb = client ?: return@runCatching
+        sb.postgrest.rpc("block_user", buildJsonObject { put("p_target_id", userId) })
+    }.mapSocialError()
+
+    override suspend fun createInviteLink(): Result<String> = runCatching {
+        val sb = client ?: return@runCatching "https://undertone.github.io/i/demo-invite"
+        val code = sb.postgrest.rpc("create_invite_link").decodeAs<String>()
+        "https://undertone.github.io/i/$code"
+    }.mapSocialError()
+
+    override suspend fun redeemInviteCode(code: String): Result<Unit> = runCatching {
+        val sb = client ?: return@runCatching
+        sb.postgrest.rpc("redeem_invite_link", buildJsonObject { put("p_code", code) })
+    }.mapSocialError()
+
+    override suspend fun getProfileDetail(userId: String): Result<UserProfileDetail> = runCatching {
+        val sb = client
+        if (sb == null || prefs.demoModeEnabled.first() || sb.auth.currentUserOrNull() == null) {
+            return@runCatching DemoSeedData.profileDetail(userId)
+        }
+        val dto = sb.postgrest.rpc(
+            "get_user_profile_detail",
+            buildJsonObject { put("p_target_id", userId) },
+        ).decodeAs<ProfileDetailDto>()
+        val listens = dto.recentListens.map { l ->
+            ListenHistoryItem(
+                playedAtEpochMs = runCatching { Instant.parse(l.playedAt).toEpochMilliseconds() }.getOrDefault(0L),
+                track = TrackSummary(
+                    id = l.trackId,
+                    title = l.title,
+                    artist = l.artist,
+                    album = l.album,
+                    coverUrl = l.coverUrl,
+                    durationMs = l.durationMs,
+                    deezerId = l.deezerId,
+                    itunesId = l.itunesId,
+                    isrc = l.isrc,
+                    itunesTrackUrl = l.itunesTrackUrl,
+                ),
+                sourceApp = l.sourceApp,
+                playedMs = l.playedMs,
+            )
+        }
+        val peakHourLocal = listens
+            .filter { it.playedAtEpochMs > 0L }
+            .groupingBy {
+                val cal = java.util.Calendar.getInstance()
+                cal.timeInMillis = it.playedAtEpochMs
+                cal.get(java.util.Calendar.HOUR_OF_DAY)
+            }
+            .eachCount()
+            .maxByOrNull { it.value }
+            ?.key
+
+        val computedStats = if (dto.stats != null) {
+            UserListeningStats(
+                totalListens = dto.stats.totalListens,
+                totalListenMs = dto.stats.totalListenMs,
+                uniqueTracks = dto.stats.uniqueTracks,
+                uniqueArtists = dto.stats.uniqueArtists,
+                streakDays = dto.stats.streakDays,
+                peakHourLocal = peakHourLocal,
+                platformBreakdown = dto.stats.platformBreakdown.map { PlatformStat(it.sourceApp, it.plays) },
+                topTracks = dto.stats.topTracks.map { t ->
+                    TopTrackStat(
+                        track = TrackSummary(
+                            id = t.trackId,
+                            title = t.title,
+                            artist = t.artist,
+                            album = t.album,
+                            coverUrl = t.coverUrl,
+                            durationMs = t.durationMs,
+                            deezerId = t.deezerId,
+                            itunesId = t.itunesId,
+                            isrc = t.isrc,
+                            itunesTrackUrl = t.itunesTrackUrl,
+                        ),
+                        plays = t.plays,
+                    )
+                },
+            )
+        } else {
+            // Fallback when server RPC has not been updated yet: compute locally from recent listens.
+            val platformCounts = listens.groupingBy { it.sourceApp }.eachCount()
+                .entries.sortedByDescending { it.value }
+                .take(5)
+                .map { PlatformStat(it.key, it.value) }
+            val topTracksLocal = listens
+                .filter { it.track.title.isNotBlank() }
+                .groupBy { "${it.track.artist.lowercase()}::${it.track.title.lowercase()}" }
+                .values
+                .sortedByDescending { it.size }
+                .take(5)
+                .map { group -> TopTrackStat(track = group.first().track, plays = group.size) }
+            val dayKeys = listens.filter { it.playedAtEpochMs > 0L }.map {
+                val cal = java.util.Calendar.getInstance()
+                cal.timeInMillis = it.playedAtEpochMs
+                cal.get(java.util.Calendar.YEAR) * 1000 + cal.get(java.util.Calendar.DAY_OF_YEAR)
+            }.distinct().sorted()
+            var streak = 0
+            if (dayKeys.isNotEmpty()) {
+                val todayCal = java.util.Calendar.getInstance()
+                val todayKey = todayCal.get(java.util.Calendar.YEAR) * 1000 + todayCal.get(java.util.Calendar.DAY_OF_YEAR)
+                todayCal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+                val yesterdayKey = todayCal.get(java.util.Calendar.YEAR) * 1000 + todayCal.get(java.util.Calendar.DAY_OF_YEAR)
+                if (dayKeys.last() >= yesterdayKey && dayKeys.last() <= todayKey) {
+                    streak = 1
+                    for (i in dayKeys.size - 2 downTo 0) {
+                        if (dayKeys[i + 1] - dayKeys[i] == 1) streak++ else break
+                    }
+                }
+            }
+            UserListeningStats(
+                totalListens = listens.size,
+                totalListenMs = listens.sumOf { it.playedMs },
+                uniqueTracks = listens.map { "${it.track.artist.lowercase()}::${it.track.title.lowercase()}" }.distinct().size,
+                uniqueArtists = listens.mapNotNull { it.track.artist.lowercase().takeIf(String::isNotBlank) }.distinct().size,
+                streakDays = streak,
+                peakHourLocal = peakHourLocal,
+                platformBreakdown = platformCounts,
+                topTracks = topTracksLocal,
+            )
+        }
+
+        val nowPlayingItem = dto.nowPlaying?.let { np ->
+            val sNow = runCatching { Instant.parse(np.serverNow).toEpochMilliseconds() }
+                .getOrDefault(System.currentTimeMillis())
+            np.toFeedItem(sNow)
+        }
+
+        UserProfileDetail(
+            profile = UserProfile(
+                id = dto.profile.id,
+                username = dto.profile.username,
+                displayName = dto.profile.displayName,
+                sharing = dto.profile.sharing == 1,
+                historyDays = dto.profile.historyDays,
+            ),
+            nowPlaying = nowPlayingItem,
+            recentListens = listens,
+            topArtistsThisWeek = dto.topArtists.map { a ->
+                ArtistStat(artistName = a.artistName, plays = a.plays, imageUrl = a.imageUrl)
+            },
+            stats = computedStats,
+            isFriend = dto.isFriend,
+        )
+    }.mapSocialError()
+}
+
+class SettingsRepositoryImpl(
+    private val prefs: UserPreferencesDataSource,
+    private val packageOverrideDao: PackageOverrideDao,
+    private val supabaseClient: SupabaseClient?,
+) : SettingsRepository {
+    override val privacySettings: Flow<UserPrivacySettings> = prefs.privacySettings
+    override val onboardingCompleted: Flow<Boolean> = prefs.onboardingCompleted
+    override val demoModeEnabled: Flow<Boolean> = prefs.demoModeEnabled
+    override val packageOverrides: Flow<Map<String, Boolean>> =
+        packageOverrideDao.observeAll().map { list -> list.associate { it.packageName to it.allowed } }
+
+    override suspend fun setSharingEnabled(enabled: Boolean) {
+        prefs.setSharingEnabled(enabled)
+        syncProfilePatch(buildJsonObject { put("sharing", if (enabled) 1 else 0) })
+    }
+
+    override suspend fun setGhostUntil(epochMs: Long?) {
+        prefs.setGhostUntil(epochMs)
+        val patch = buildJsonObject {
+            if (epochMs == null) {
+                put("ghost_until", kotlinx.serialization.json.JsonNull)
+            } else {
+                put("ghost_until", Instant.fromEpochMilliseconds(epochMs).toString())
+            }
+        }
+        syncProfilePatch(patch)
+    }
+
+    override suspend fun setYoutubeOptIn(optIn: Boolean) {
+        prefs.setYoutubeOptIn(optIn)
+    }
+
+    override suspend fun setPreferredPlatform(platformId: String) {
+        prefs.setPreferredPlatform(platformId)
+    }
+
+    override suspend fun setHistoryDays(days: Int) {
+        prefs.setHistoryDays(days)
+        syncProfilePatch(buildJsonObject { put("history_days", days.coerceIn(7, 365)) })
+    }
+
+    override suspend fun setScrobbleMode(mode: ScrobbleMode) {
+        prefs.setScrobbleMode(mode)
+    }
+
+    override suspend fun setOnboardingCompleted(completed: Boolean) {
+        prefs.setOnboardingCompleted(completed)
+    }
+
+    override suspend fun setDemoModeEnabled(enabled: Boolean) {
+        prefs.setDemoModeEnabled(enabled)
+    }
+
+    override suspend fun setPackageOverride(packageName: String, label: String, allowed: Boolean) {
+        packageOverrideDao.upsert(PackageOverrideEntity(packageName, label, allowed))
+    }
+
+    override suspend fun removePackageOverride(packageName: String) {
+        packageOverrideDao.delete(packageName)
+    }
+
+    private suspend fun syncProfilePatch(patch: JsonObject) {
+        val sb = supabaseClient ?: return
+        val uid = sb.auth.currentUserOrNull()?.id ?: return
+        runCatching {
+            sb.from("profiles").update(patch) { filter { eq("id", uid) } }
+        }
+    }
+}

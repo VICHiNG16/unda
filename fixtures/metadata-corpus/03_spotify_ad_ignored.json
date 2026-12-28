@@ -1,0 +1,17 @@
+{
+  "name": "03_spotify_ad_ignored",
+  "description": "Spotify advertisement is filtered out and produces neither now playing nor listen.",
+  "ownPackageName": "app.undertone",
+  "youtubeOptIn": false,
+  "steps": [
+    {
+      "atElapsedMs": 0,
+      "sessions": [
+        { "pkg": "com.spotify.music", "sessionTag": "s1", "title": "Advertisement", "artist": "Spotify", "durationMs": 30000, "playbackStateCode": 3, "positionMs": 0, "speed": 1.0 }
+      ]
+    },
+    { "atElapsedMs": 30000, "tickOnly": true }
+  ],
+  "expectedNowPlaying": [],
+  "expectedListens": []
+}
