@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Home, Settings, User, Users } from 'lucide-react';
-import { FloatingMiniPlayer } from './components/Shared';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Eye, EyeOff, Home, Loader2, Settings, User, Users } from 'lucide-react';
+import { BrandLogo, FloatingMiniPlayer } from './components/Shared';
 import {
   buildDemoFeed,
   buildDemoProfileDetail,
@@ -10,7 +10,7 @@ import {
 } from './lib/demoData';
 import { enrichFeedItem } from './lib/feedStatus';
 import { previewPlayer, PreviewState } from './lib/previewPlayer';
-import { isSupabaseConfigured, mapAuthError, supabase } from './lib/supabase';
+import { INITIAL_URL_INFO, isSupabaseConfigured, mapAuthError, supabase } from './lib/supabase';
 import {
   FeedItem,
   FeedReactionSummary,
@@ -110,6 +110,20 @@ export function App() {
   const [sessionUserId, setSessionUserId] = useState<string | null>(null);
   const [isDemo, setIsDemo] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
+  const [recoveryMode, setRecoveryMode] = useState(() => INITIAL_URL_INFO.mode === 'recovery');
+  const [recoveryPass, setRecoveryPass] = useState('');
+  const [recoveryConfirm, setRecoveryConfirm] = useState('');
+  const [showRecPass, setShowRecPass] = useState(false);
+  const [showRecConfirm, setShowRecConfirm] = useState(false);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [bridgeDismissed, setBridgeDismissed] = useState(false);
+  const [androidBridgeSession, setAndroidBridgeSession] = useState<{
+    accessToken: string;
+    refreshToken: string;
+    isRecoveryDone?: boolean;
+  } | null>(null);
+  const bridgeRedirectedRef = useRef(false);
   const [inviteCode, setInviteCode] = useState<string | null>(() => parseInviteFromLocation());
   const [tab, setTab] = useState<TabRoute>('feed');
   const [viewingUserId, setViewingUserId] = useState<string | null>(null);
@@ -165,21 +179,47 @@ export function App() {
     return () => window.clearInterval(id);
   }, [hasLive]);
 
-  // Listen to Supabase session
+  // Listen to Supabase session & password recovery / Android HTTPS bridge
   useEffect(() => {
     if (!supabase) {
       setAuthReady(true);
       return;
     }
+    const maybeBounceAndroid = (sess: { access_token?: string; refresh_token?: string | null } | null, event?: string) => {
+      if (
+        INITIAL_URL_INFO.client === 'android'
+        && sess?.access_token
+        && INITIAL_URL_INFO.mode !== 'recovery'
+        && event !== 'PASSWORD_RECOVERY'
+      ) {
+        const nextBridge = {
+          accessToken: sess.access_token,
+          refreshToken: sess.refresh_token ?? '',
+        };
+        setAndroidBridgeSession(nextBridge);
+        if (!bridgeRedirectedRef.current) {
+          bridgeRedirectedRef.current = true;
+          const deepLink = `unda://login-callback#access_token=${encodeURIComponent(nextBridge.accessToken)}&refresh_token=${encodeURIComponent(nextBridge.refreshToken)}`;
+          window.location.replace(deepLink);
+        }
+      }
+    };
     supabase.auth.getSession().then(({ data }) => {
       setSessionUserId(data.session?.user?.id ?? null);
+      maybeBounceAndroid(data.session);
       setAuthReady(true);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_ev, sess) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((ev, sess) => {
       setSessionUserId(sess?.user?.id ?? null);
+      if (ev === 'PASSWORD_RECOVERY') {
+        setRecoveryMode(true);
+        setShowAuth(false);
+        return;
+      }
       if (sess?.user) {
         setIsDemo(false);
         setShowAuth(false);
+        maybeBounceAndroid(sess, ev);
       }
     });
     return () => sub.subscription.unsubscribe();
@@ -478,6 +518,199 @@ export function App() {
             if (sessionUserId && !isDemo) loadAllLive(sessionUserId);
           }}
         />
+      </div>
+    );
+  }
+
+  function cleanUrlParams() {
+    const cleanPath = window.location.pathname.replace(/\/index\.html$/i, '');
+    window.history.replaceState({}, '', cleanPath || '/');
+  }
+
+  async function handleSaveRecoveredPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!supabase) return;
+    if (recoveryPass.length < 6) {
+      setRecoveryError('Password must be at least 6 characters.');
+      return;
+    }
+    if (recoveryPass !== recoveryConfirm) {
+      setRecoveryError('Passwords do not match.');
+      return;
+    }
+    setRecoveryBusy(true);
+    setRecoveryError(null);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: recoveryPass });
+      if (error) throw error;
+      cleanUrlParams();
+      if (INITIAL_URL_INFO.client === 'android') {
+        const { data } = await supabase.auth.getSession();
+        const at = data.session?.access_token ?? '';
+        const rt = data.session?.refresh_token ?? '';
+        setAndroidBridgeSession({ accessToken: at, refreshToken: rt, isRecoveryDone: true });
+        setRecoveryMode(false);
+        if (at) {
+          bridgeRedirectedRef.current = true;
+          const deepLink = `unda://login-callback#access_token=${encodeURIComponent(at)}&refresh_token=${encodeURIComponent(rt)}&type=recovery_done`;
+          window.location.replace(deepLink);
+        }
+      } else {
+        setRecoveryMode(false);
+        setRecoveryPass('');
+        setRecoveryConfirm('');
+        notify('Password updated.');
+      }
+    } catch (err) {
+      setRecoveryError(mapAuthError(err));
+    } finally {
+      setRecoveryBusy(false);
+    }
+  }
+
+  if (recoveryMode) {
+    return (
+      <div className="app-shell">
+        <div className="content auth-content view-transition">
+          <div className="card" style={{ padding: 24, gap: 16 }}>
+            <div className="row" style={{ gap: 10 }}>
+              <BrandLogo size={36} />
+              <div className="col" style={{ gap: 2 }}>
+                <span className="brand-wordmark" style={{ fontSize: 19 }}>Unda</span>
+                <span className="mono-label tertiary">PASSWORD RECOVERY</span>
+              </div>
+            </div>
+            <h2 className="display-title" style={{ fontSize: 22 }}>Set a new password</h2>
+            <form onSubmit={handleSaveRecoveredPassword} className="col" style={{ gap: 12 }}>
+              <div>
+                <label className="label-txt" htmlFor="rec-pass">New password</label>
+                <div className="input-wrap">
+                  <input
+                    id="rec-pass"
+                    className="input with-right"
+                    type={showRecPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    placeholder="At least 6 characters"
+                    value={recoveryPass}
+                    onChange={(e) => setRecoveryPass(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn input-icon-right"
+                    onClick={() => setShowRecPass((v) => !v)}
+                    aria-label={showRecPass ? 'Hide password' : 'Show password'}
+                  >
+                    {showRecPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="label-txt" htmlFor="rec-confirm">Confirm password</label>
+                <div className="input-wrap">
+                  <input
+                    id="rec-confirm"
+                    className="input with-right"
+                    type={showRecConfirm ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    placeholder="Repeat new password"
+                    value={recoveryConfirm}
+                    onChange={(e) => setRecoveryConfirm(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn input-icon-right"
+                    onClick={() => setShowRecConfirm((v) => !v)}
+                    aria-label={showRecConfirm ? 'Hide password' : 'Show password'}
+                  >
+                    {showRecConfirm ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+              {recoveryError && (
+                <div className="card card-error" style={{ padding: 10, borderRadius: 'var(--radius-control)' }}>
+                  <span className="small" style={{ color: 'var(--error)' }}>{recoveryError}</span>
+                </div>
+              )}
+              <button
+                type="submit"
+                className="btn btn-primary btn-full"
+                disabled={recoveryBusy || recoveryPass.length < 6 || !recoveryConfirm}
+              >
+                {recoveryBusy && <Loader2 size={15} className="spin" />}
+                Save new password
+              </button>
+            </form>
+            <button
+              type="button"
+              className="btn btn-ghost btn-full small"
+              onClick={() => {
+                cleanUrlParams();
+                setRecoveryMode(false);
+                setShowAuth(true);
+              }}
+            >
+              Back to sign in
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const bridgeTokens = androidBridgeSession
+    ?? (INITIAL_URL_INFO.accessToken
+      ? { accessToken: INITIAL_URL_INFO.accessToken, refreshToken: INITIAL_URL_INFO.refreshToken ?? '' }
+      : null);
+
+  if (
+    !bridgeDismissed
+    && INITIAL_URL_INFO.client === 'android'
+    && !recoveryMode
+    && (bridgeTokens || INITIAL_URL_INFO.errorDescription)
+  ) {
+    const deepLink = bridgeTokens
+      ? `unda://login-callback#access_token=${encodeURIComponent(bridgeTokens.accessToken)}&refresh_token=${encodeURIComponent(bridgeTokens.refreshToken)}${androidBridgeSession?.isRecoveryDone ? '&type=recovery_done' : ''}`
+      : 'unda://login-callback';
+    return (
+      <div className="app-shell">
+        <div className="content auth-content view-transition">
+          <div className="card" style={{ padding: 24, gap: 16, textAlign: 'center', alignItems: 'center' }}>
+            <BrandLogo size={46} />
+            <span className="badge accent">
+              {androidBridgeSession?.isRecoveryDone ? 'PASSWORD UPDATED' : 'ANDROID BRIDGE'}
+            </span>
+            <h2 className="display-title" style={{ fontSize: 22 }}>
+              {INITIAL_URL_INFO.errorDescription && !bridgeTokens
+                ? 'Could not complete sign-in'
+                : 'Signed in to Unda'}
+            </h2>
+            <p className="small muted" style={{ margin: 0, lineHeight: 1.55 }}>
+              {INITIAL_URL_INFO.errorDescription && !bridgeTokens
+                ? mapAuthError(INITIAL_URL_INFO.errorDescription)
+                : 'Tap below if the Android app did not open automatically.'}
+            </p>
+            {bridgeTokens && (
+              <a href={deepLink} className="btn btn-primary btn-full">
+                Open Unda on Android
+              </a>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-full small"
+              onClick={() => {
+                cleanUrlParams();
+                setBridgeDismissed(true);
+                setAndroidBridgeSession(null);
+              }}
+            >
+              Continue in Web browser
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

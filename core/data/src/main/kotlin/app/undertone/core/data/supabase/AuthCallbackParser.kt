@@ -14,8 +14,20 @@ sealed interface ParsedAuthInput {
 
 object AuthCallbackParser {
     const val REDIRECT_URL = "unda://login-callback"
+    const val ANDROID_AUTH_BRIDGE_URL = "https://viching16.github.io/unda/?client=android"
+    const val ANDROID_RECOVERY_BRIDGE_URL = "https://viching16.github.io/unda/?mode=recovery&client=android"
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    fun isPasswordRecoveryCallback(rawInput: String): Boolean {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return false
+        val params = extractParams(trimmed)
+        val type = params["type"]?.lowercase()
+        val mode = params["mode"]?.lowercase()
+        if (type == "recovery_done" || mode == "recovery_done") return false
+        return type == "recovery" || mode == "recovery"
+    }
 
     fun parse(rawInput: String): ParsedAuthInput {
         val trimmed = rawInput.trim()
@@ -119,7 +131,9 @@ object AuthCallbackParser {
             "invalid_credentials" in lower || "invalid login credentials" in lower ->
                 "Incorrect email or password. If you don't have a password account yet, choose Create account."
             "over_email_send_rate_limit" in lower || "email rate limit" in lower || "rate_limit" in lower || "429" in lower ->
-                "Supabase Free email rate limit (2/hour) reached. Use Email + Password -> Create account for instant signup."
+                "Too many email requests. Wait a minute and try again, or sign in with password / Google."
+            "same_password" in lower || "different from the old password" in lower ->
+                "New password must be different from your current password."
             "otp_expired" in lower || "expired" in lower || "one-time token not found" in lower || "token has expired" in lower ->
                 "That link or code has expired or was already used. Request a new one or use Email + Password."
             "unsupported_provider" in lower || "provider is not enabled" in lower || ("validation_failed" in lower && "google" in lower) ->

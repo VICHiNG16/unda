@@ -37,14 +37,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -96,12 +102,16 @@ import app.undertone.core.model.DetectionLabSnapshot
 import app.undertone.core.player.PreviewPlayer
 import app.undertone.core.ui.UndertoneAccentMuted
 import app.undertone.core.ui.UndertoneBg
+import app.undertone.core.ui.UndertoneError
 import app.undertone.core.ui.UndertoneLabelStyle
+import app.undertone.core.ui.UndertoneModal
 import app.undertone.core.ui.UndertoneMonoStyle
 import app.undertone.core.ui.UndertoneOnPrimary
 import app.undertone.core.ui.UndertonePrimary
 import app.undertone.core.ui.UndertoneRadius
 import app.undertone.core.ui.UndertoneSurface
+import app.undertone.core.ui.UndertoneSurfaceHigh
+import app.undertone.core.ui.UndertoneTextPrimary
 import app.undertone.core.ui.UndertoneTextSecondary
 import app.undertone.core.ui.UndertoneTextTertiary
 import app.undertone.core.ui.UndertoneTheme
@@ -112,6 +122,7 @@ import app.undertone.feature.onboarding.OnboardingScreen
 import app.undertone.feature.profile.ProfileScreen
 import app.undertone.feature.settings.SettingsScreen
 import io.github.jan.supabase.auth.handleDeeplinks
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import kotlin.math.roundToInt
@@ -126,6 +137,8 @@ class MainActivity : ComponentActivity() {
     private val coordinator: DetectionCoordinator by inject()
     private val previewPlayer: PreviewPlayer by inject()
     private val supabaseHolder: SupabaseClientHolder by inject()
+    private val pendingAuthError = MutableStateFlow<String?>(null)
+    private val showPasswordRecoveryModal = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -158,6 +171,8 @@ class MainActivity : ComponentActivity() {
                 val backStack by navController.currentBackStackEntryAsState()
                 val currentRoute = backStack?.destination?.route
                 val currentUser by authRepository.currentUser.collectAsState(initial = null)
+                val externalAuthError by pendingAuthError.collectAsState()
+                val recoveryModalVisible by showPasswordRecoveryModal.collectAsState()
 
                 var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
                 var visitedTabs by remember { mutableStateOf(setOf(selectedTabIndex)) }
@@ -218,8 +233,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(currentUser, currentRoute) {
-                    if (currentUser != null && currentRoute == "auth") {
+                LaunchedEffect(currentUser, currentRoute, hasNotificationAccess) {
+                    if (currentUser != null && (currentRoute == "auth" || (currentRoute == "onboarding" && hasNotificationAccess))) {
+                        settingsRepository.setDemoModeEnabled(false)
+                        settingsRepository.setOnboardingCompleted(true)
                         navigateToMain(0)
                     }
                 }
@@ -286,6 +303,8 @@ class MainActivity : ComponentActivity() {
                                     settingsRepository = settingsRepository,
                                     onComplete = { navigateToMain(0) },
                                     onOpenDetectionLab = { navController.navigate("lab") },
+                                    externalAuthError = externalAuthError,
+                                    onConsumeExternalAuthError = { pendingAuthError.value = null },
                                 )
                             }
                         }
@@ -302,6 +321,8 @@ class MainActivity : ComponentActivity() {
                                     onOpenDetectionLab = { navController.navigate("lab") },
                                     startAtAuth = true,
                                     onBack = safeBack,
+                                    externalAuthError = externalAuthError,
+                                    onConsumeExternalAuthError = { pendingAuthError.value = null },
                                 )
                             }
                         }
@@ -452,6 +473,65 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )
                     }
+
+                    if (recoveryModalVisible) {
+                        var newPassword by remember { mutableStateOf("") }
+                        var confirmPassword by remember { mutableStateOf("") }
+                        var recoveryError by remember { mutableStateOf<String?>(null) }
+                        var isSavingPassword by remember { mutableStateOf(false) }
+
+                        UndertoneModal(
+                            onDismissRequest = { if (!isSavingPassword) showPasswordRecoveryModal.value = false },
+                            eyebrow = "ACCOUNT",
+                            title = "Set a new password",
+                            confirmLabel = if (isSavingPassword) "Saving..." else "Save password",
+                            dismissLabel = "Cancel",
+                            confirmEnabled = !isSavingPassword && newPassword.length >= 6 && newPassword == confirmPassword,
+                            onConfirm = {
+                                scope.launch {
+                                    isSavingPassword = true
+                                    recoveryError = null
+                                    authRepository.updatePassword(newPassword)
+                                        .onSuccess {
+                                            showPasswordRecoveryModal.value = false
+                                        }
+                                        .onFailure { err ->
+                                            recoveryError = err.message ?: "Could not update password."
+                                        }
+                                    isSavingPassword = false
+                                }
+                            },
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "Choose a new password (at least 6 characters) for your Unda account.",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                )
+                                RecoveryPasswordField(
+                                    placeholder = "New password",
+                                    value = newPassword,
+                                    onValueChange = { newPassword = it; recoveryError = null },
+                                )
+                                RecoveryPasswordField(
+                                    placeholder = "Confirm new password",
+                                    value = confirmPassword,
+                                    onValueChange = { confirmPassword = it; recoveryError = null },
+                                )
+                                if (confirmPassword.isNotEmpty() && newPassword != confirmPassword) {
+                                    Text(
+                                        text = "Passwords do not match.",
+                                        style = UndertoneMonoStyle.copy(color = UndertoneError, fontSize = 11.sp),
+                                    )
+                                }
+                                recoveryError?.let { err ->
+                                    Text(
+                                        text = err,
+                                        style = UndertoneMonoStyle.copy(color = UndertoneError, fontSize = 11.sp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -464,7 +544,37 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleAuthIntent(intent: Intent?) {
-        if (intent == null) return
+        val uriStr = intent?.dataString ?: return
+        if (
+            uriStr.startsWith("unda://login-callback", ignoreCase = true) ||
+            uriStr.startsWith("undertone://login-callback", ignoreCase = true)
+        ) {
+            if (
+                "access_token=" in uriStr ||
+                "token_hash=" in uriStr ||
+                "token=" in uriStr ||
+                "error=" in uriStr ||
+                "error_description=" in uriStr
+            ) {
+                lifecycleScope.launch {
+                    authRepository.importAuthCallback(uriStr)
+                        .onSuccess { isRecovery ->
+                            pendingAuthError.value = null
+                            settingsRepository.setDemoModeEnabled(false)
+                            if (PermissionHelper.hasNotificationListenerAccess(this@MainActivity)) {
+                                settingsRepository.setOnboardingCompleted(true)
+                            }
+                            if (isRecovery) {
+                                showPasswordRecoveryModal.value = true
+                            }
+                        }
+                        .onFailure { err ->
+                            pendingAuthError.value = err.message
+                        }
+                }
+                return
+            }
+        }
         supabaseHolder.client?.handleDeeplinks(intent) {
             lifecycleScope.launch {
                 settingsRepository.setDemoModeEnabled(false)
@@ -644,6 +754,43 @@ private fun UndertoneFloatingPillDock(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RecoveryPasswordField(
+    placeholder: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(UndertoneRadius.Control))
+            .background(UndertoneSurfaceHigh)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodyMedium.copy(color = UndertoneTextTertiary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = UndertoneTextPrimary),
+                cursorBrush = SolidColor(UndertonePrimary),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

@@ -5,6 +5,39 @@ export const SUPABASE_KEY = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as st
 
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_KEY);
 
+/**
+ * Capture URL parameters BEFORE createClient(...) runs so detectSessionInUrl
+ * never strips the hash/query before React inspects recovery or bridge params.
+ */
+export const INITIAL_URL_INFO = (() => {
+  const search = new URLSearchParams(window.location.search);
+  const rawHash = window.location.hash.replace(/^#/, '');
+  const hashParams = new URLSearchParams(rawHash);
+  return {
+    rawHash,
+    client: search.get('client'),
+    mode: search.get('mode') || hashParams.get('type') || search.get('type'),
+    accessToken: hashParams.get('access_token'),
+    refreshToken: hashParams.get('refresh_token'),
+    errorDescription:
+      hashParams.get('error_description')
+      || search.get('error_description')
+      || hashParams.get('error')
+      || search.get('error'),
+  };
+})();
+
+export function getWebAuthRedirectUrl(params?: Record<string, string>): string {
+  const cleanPath = window.location.pathname
+    .replace(/\/index\.html$/i, '')
+    .replace(/\/i\/[^?#]*$/i, '')
+    .replace(/\/+$/, '');
+  const base = `${window.location.origin}${cleanPath}/`;
+  if (!params || Object.keys(params).length === 0) return base;
+  const qs = new URLSearchParams(params).toString();
+  return `${base}?${qs}`;
+}
+
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(SUPABASE_URL, SUPABASE_KEY, {
       auth: {
@@ -32,6 +65,12 @@ export async function isGoogleProviderEnabled(): Promise<boolean> {
 export function mapAuthError(raw: unknown): string {
   const msg = String((raw as { message?: string })?.message ?? raw ?? '');
   const low = msg.toLowerCase();
+  if (low.includes('same_password') || low.includes('different from the old password')) {
+    return 'New password must be different from your current password.';
+  }
+  if (low.includes('otp_expired') || low.includes('expired')) {
+    return 'This link has expired or was already used. Request a new one.';
+  }
   if (low.includes('already_registered') || low.includes('email_exists') || low.includes('already registered')) {
     return 'An account with this email already exists. Switch to Sign in.';
   }
@@ -45,7 +84,7 @@ export function mapAuthError(raw: unknown): string {
     return 'Incorrect email or password.';
   }
   if (low.includes('rate_limit') || low.includes('too many')) {
-    return 'Too many attempts. Please wait a moment and try again.';
+    return 'Too many email requests. Wait a minute and try again.';
   }
   if (low.includes('password should be at least')) {
     return 'Password must be at least 6 characters.';

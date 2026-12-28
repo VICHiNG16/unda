@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,7 +101,7 @@ import app.undertone.core.ui.UndertoneWarningMuted
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class AuthTab { SIGN_UP, SIGN_IN }
+private enum class AuthTab { SIGN_IN, SIGN_UP }
 
 private val USERNAME_REGEX = Regex("^[a-z0-9_.]{3,24}$")
 
@@ -112,20 +113,22 @@ fun OnboardingScreen(
     onOpenDetectionLab: () -> Unit,
     startAtAuth: Boolean = false,
     onBack: (() -> Unit)? = null,
+    externalAuthError: String? = null,
+    onConsumeExternalAuthError: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
+    val currentUser by authRepository.currentUser.collectAsState(initial = null)
 
     var step by remember { mutableIntStateOf(if (startAtAuth) 1 else 0) }
-    var authTab by remember { mutableStateOf(AuthTab.SIGN_UP) }
-    var emailLinkExpanded by remember { mutableStateOf(false) }
+    var authTab by remember { mutableStateOf(AuthTab.SIGN_IN) }
+    var forgotPasswordMode by remember { mutableStateOf(false) }
+    var pasteLinkExpanded by remember { mutableStateOf(false) }
     var showPassword by remember { mutableStateOf(false) }
-    var showPasteInput by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var otpCode by remember { mutableStateOf("") }
-    var otpSent by remember { mutableStateOf(false) }
     var username by remember { mutableStateOf("") }
     var validatedUsername by remember { mutableStateOf("") }
     var usernameFormatValid by remember { mutableStateOf(true) }
@@ -134,6 +137,16 @@ fun OnboardingScreen(
     var isError by remember { mutableStateOf(false) }
     var hasAccess by remember { mutableStateOf(PermissionHelper.hasNotificationListenerAccess(context)) }
     val installOrigin = remember { PermissionHelper.detectInstallOrigin(context) }
+
+    LaunchedEffect(externalAuthError) {
+        if (!externalAuthError.isNullOrBlank()) {
+            step = 1
+            forgotPasswordMode = false
+            isError = true
+            statusMessage = externalAuthError
+            onConsumeExternalAuthError()
+        }
+    }
 
     // Debounced local format validation only (no unauthenticated RPC call)
     LaunchedEffect(username) {
@@ -177,6 +190,12 @@ fun OnboardingScreen(
         }
     }
 
+    LaunchedEffect(currentUser) {
+        if (currentUser != null && (step == 0 || step == 1)) {
+            afterAuthenticated(applyUsername = username.isNotBlank())
+        }
+    }
+
     Scaffold(
         containerColor = UndertoneBg,
         contentColor = UndertoneTextPrimary,
@@ -184,9 +203,20 @@ fun OnboardingScreen(
         topBar = {
             when (step) {
                 1 -> UndertoneHeader(
-                    title = "Sign in",
+                    title = when {
+                        forgotPasswordMode -> "Reset password"
+                        authTab == AuthTab.SIGN_UP -> "Create account"
+                        else -> "Sign in"
+                    },
                     subtitle = "unda account",
-                    onBack = if (startAtAuth) onBack else {
+                    onBack = if (forgotPasswordMode) {
+                        {
+                            forgotPasswordMode = false
+                            statusMessage = null
+                        }
+                    } else if (startAtAuth) {
+                        onBack
+                    } else {
                         {
                             statusMessage = null
                             step = 0
@@ -285,25 +315,69 @@ fun OnboardingScreen(
 
                     Spacer(Modifier.height(10.dp))
 
-                    PrimaryActionButton(
-                        label = if (authRepository.isBackendConfigured) "Sign in / Create account" else "Continue",
-                        onClick = { step = 1 },
-                    )
+                    if (authRepository.isBackendConfigured) {
+                        PrimaryActionButton(
+                            label = "Sign in",
+                            onClick = {
+                                authTab = AuthTab.SIGN_IN
+                                forgotPasswordMode = false
+                                statusMessage = null
+                                step = 1
+                            },
+                        )
 
-                    SecondaryActionButton(
-                        label = "Explore Demo Mode",
-                        onClick = {
-                            scope.launch {
-                                settingsRepository.setDemoModeEnabled(true)
-                                if (hasAccess) {
-                                    settingsRepository.setOnboardingCompleted(true)
-                                    onComplete()
-                                } else {
-                                    step = 2
+                        SecondaryActionButton(
+                            label = "Create account",
+                            onClick = {
+                                authTab = AuthTab.SIGN_UP
+                                forgotPasswordMode = false
+                                statusMessage = null
+                                step = 1
+                            },
+                        )
+
+                        Text(
+                            text = "Explore Demo Mode",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                color = UndertoneTextSecondary,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .clickable {
+                                    scope.launch {
+                                        settingsRepository.setDemoModeEnabled(true)
+                                        if (hasAccess) {
+                                            settingsRepository.setOnboardingCompleted(true)
+                                            onComplete()
+                                        } else {
+                                            step = 2
+                                        }
+                                    }
                                 }
-                            }
-                        },
-                    )
+                                .padding(vertical = 8.dp),
+                        )
+                    } else {
+                        PrimaryActionButton(
+                            label = "Continue",
+                            onClick = { step = 1 },
+                        )
+
+                        SecondaryActionButton(
+                            label = "Explore Demo Mode",
+                            onClick = {
+                                scope.launch {
+                                    settingsRepository.setDemoModeEnabled(true)
+                                    if (hasAccess) {
+                                        settingsRepository.setOnboardingCompleted(true)
+                                        onComplete()
+                                    } else {
+                                        step = 2
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
 
                 1 -> {
@@ -329,11 +403,76 @@ fun OnboardingScreen(
                             label = "Continue locally",
                             onClick = { step = 2 },
                         )
+                    } else if (forgotPasswordMode) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(UndertoneRadius.Card))
+                                .background(UndertoneSurface)
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "We'll send a reset link to your email so you can set a new password.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                            )
+                            AuthInputField(
+                                label = "Email",
+                                value = email,
+                                onValueChange = { email = it },
+                                placeholder = "you@example.com",
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    imeAction = ImeAction.Done,
+                                ),
+                            )
+                        }
+
+                        statusMessage?.let { msg ->
+                            StatusBanner(message = msg, isError = isError)
+                        }
+
+                        PrimaryActionButton(
+                            label = if (isBusy) "Sending..." else "Send password reset link",
+                            enabled = !isBusy && email.isNotBlank(),
+                            isLoading = isBusy,
+                            onClick = {
+                                isBusy = true
+                                statusMessage = null
+                                scope.launch {
+                                    authRepository.requestPasswordReset(email)
+                                        .onSuccess {
+                                            isError = false
+                                            statusMessage = "Reset link sent. Check your inbox (and spam folder) and open the link to set a new password."
+                                        }
+                                        .onFailure {
+                                            isError = true
+                                            statusMessage = it.message ?: "Could not send reset email."
+                                        }
+                                    isBusy = false
+                                }
+                            },
+                        )
+
+                        Text(
+                            text = "Back to sign in",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                color = UndertoneTextSecondary,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .clickable {
+                                    forgotPasswordMode = false
+                                    statusMessage = null
+                                }
+                                .padding(vertical = 8.dp),
+                        )
                     } else {
                         UndertoneSegmentedBar(
                             options = listOf(
-                                AuthTab.SIGN_UP to "Create account",
                                 AuthTab.SIGN_IN to "Sign in",
+                                AuthTab.SIGN_UP to "Create account",
                             ),
                             selected = authTab,
                             onSelect = {
@@ -363,10 +502,10 @@ fun OnboardingScreen(
                             )
 
                             AuthInputField(
-                                label = "Password (min. 6 characters)",
+                                label = if (authTab == AuthTab.SIGN_UP) "Password (min. 6 characters)" else "Password",
                                 value = password,
                                 onValueChange = { password = it },
-                                placeholder = "Min. 6 characters",
+                                placeholder = if (authTab == AuthTab.SIGN_UP) "Min. 6 characters" else "Enter your password",
                                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Password,
@@ -386,6 +525,25 @@ fun OnboardingScreen(
                                     )
                                 },
                             )
+
+                            if (authTab == AuthTab.SIGN_IN) {
+                                Text(
+                                    text = "Forgot password?",
+                                    style = UndertoneMonoStyle.copy(
+                                        color = UndertonePrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    modifier = Modifier
+                                        .align(Alignment.End)
+                                        .clickable {
+                                            forgotPasswordMode = true
+                                            statusMessage = null
+                                            isError = false
+                                        }
+                                        .padding(vertical = 2.dp),
+                                )
+                            }
 
                             if (authTab == AuthTab.SIGN_UP) {
                                 val showValidation = validatedUsername.isNotEmpty()
@@ -431,8 +589,14 @@ fun OnboardingScreen(
                                                 afterAuthenticated(applyUsername = false)
                                             }
                                             .onFailure {
+                                                val msg = it.message ?: "Could not create account."
                                                 isError = true
-                                                statusMessage = it.message ?: "Could not create account."
+                                                if (msg.contains("already exists", ignoreCase = true)) {
+                                                    authTab = AuthTab.SIGN_IN
+                                                    statusMessage = "An account with this email already exists. Enter your password or tap Forgot password."
+                                                } else {
+                                                    statusMessage = msg
+                                                }
                                             }
                                         isBusy = false
                                     }
@@ -441,7 +605,7 @@ fun OnboardingScreen(
                         } else {
                             PrimaryActionButton(
                                 label = if (isBusy) "Signing in..." else "Sign in",
-                                enabled = !isBusy && email.isNotBlank() && password.length >= 6,
+                                enabled = !isBusy && email.isNotBlank() && password.isNotEmpty(),
                                 isLoading = isBusy,
                                 onClick = {
                                     isBusy = true
@@ -510,7 +674,33 @@ fun OnboardingScreen(
                             },
                         )
 
-                        // Subtle expandable email-link option
+                        SecondaryActionButton(
+                            label = if (isBusy) "Sending..." else "Email me a sign-in link",
+                            enabled = !isBusy,
+                            onClick = {
+                                if (email.isBlank()) {
+                                    isError = true
+                                    statusMessage = "Enter your email address above first."
+                                    return@SecondaryActionButton
+                                }
+                                isBusy = true
+                                statusMessage = null
+                                scope.launch {
+                                    authRepository.requestEmailOtp(email)
+                                        .onSuccess {
+                                            isError = false
+                                            statusMessage = "Sign-in link sent. Open the email on this phone or paste the link below."
+                                        }
+                                        .onFailure {
+                                            isError = true
+                                            statusMessage = it.message ?: "Could not send email."
+                                        }
+                                    isBusy = false
+                                }
+                            },
+                        )
+
+                        // Compact expander for cross-device link/code paste
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -522,133 +712,86 @@ fun OnboardingScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { emailLinkExpanded = !emailLinkExpanded }
+                                    .clickable { pasteLinkExpanded = !pasteLinkExpanded }
                                     .padding(horizontal = 16.dp, vertical = 13.dp),
                             ) {
                                 Text(
-                                    text = "Have an email link or code?",
+                                    text = "Paste link from another device",
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         color = UndertoneTextSecondary,
                                         fontWeight = FontWeight.Medium,
                                     ),
                                 )
                                 Icon(
-                                    imageVector = if (emailLinkExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    imageVector = if (pasteLinkExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                     contentDescription = null,
                                     tint = UndertoneTextTertiary,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
 
-                            AnimatedVisibility(visible = emailLinkExpanded) {
+                            AnimatedVisibility(visible = pasteLinkExpanded) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Text(
-                                        text = "Get a direct sign-in link or paste an existing OTP code.",
-                                        style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextTertiary),
+                                    AuthInputField(
+                                        label = "Link or OTP code",
+                                        value = otpCode,
+                                        onValueChange = { otpCode = it },
+                                        placeholder = "Paste link or code",
                                     )
-                                    SecondaryActionButton(
-                                        label = when {
-                                            isBusy -> "Sending..."
-                                            otpSent -> "Resend email link"
-                                            else -> "Send sign-in link"
-                                        },
-                                        enabled = !isBusy && email.isNotBlank(),
-                                        onClick = {
-                                            isBusy = true
-                                            statusMessage = null
-                                            scope.launch {
-                                                authRepository.requestEmailOtp(email)
-                                                    .onSuccess {
-                                                        otpSent = true
-                                                        showPasteInput = true
-                                                        isError = false
-                                                        statusMessage = "Email sent. Open the link from your inbox or paste it below."
-                                                    }
-                                                    .onFailure {
-                                                        isError = true
-                                                        statusMessage = it.message ?: "Could not send email."
-                                                    }
-                                                isBusy = false
-                                            }
-                                        },
-                                    )
-
-                                    if (!otpSent && !showPasteInput) {
-                                        Text(
-                                            text = "I already have a link or code",
-                                            style = UndertoneMonoStyle.copy(
-                                                color = UndertoneTextSecondary,
-                                                fontSize = 11.sp,
-                                            ),
-                                            modifier = Modifier
-                                                .align(Alignment.CenterHorizontally)
-                                                .clickable { showPasteInput = true }
-                                                .padding(vertical = 4.dp),
-                                        )
-                                    }
-
-                                    if (otpSent || showPasteInput) {
-                                        AuthInputField(
-                                            label = "Link or OTP code",
-                                            value = otpCode,
-                                            onValueChange = { otpCode = it },
-                                            placeholder = "Paste link or code",
-                                        )
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            SecondaryActionButton(
-                                                label = "Paste",
-                                                enabled = !isBusy,
-                                                modifier = Modifier.weight(1f),
-                                                leading = {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.ContentPaste,
-                                                        contentDescription = null,
-                                                        tint = UndertoneTextSecondary,
-                                                        modifier = Modifier.size(15.dp),
-                                                    )
-                                                },
-                                                onClick = {
-                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                                    val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
-                                                    if (pasted.isBlank()) {
-                                                        isError = true
-                                                        statusMessage = "Clipboard is empty."
-                                                    } else {
-                                                        otpCode = pasted
-                                                        statusMessage = null
-                                                    }
-                                                },
-                                            )
-                                            PrimaryActionButton(
-                                                label = "Verify",
-                                                enabled = !isBusy && otpCode.isNotBlank(),
-                                                modifier = Modifier.weight(1f),
-                                                onClick = {
-                                                    isBusy = true
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        SecondaryActionButton(
+                                            label = "Paste",
+                                            enabled = !isBusy,
+                                            modifier = Modifier.weight(1f),
+                                            leading = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentPaste,
+                                                    contentDescription = null,
+                                                    tint = UndertoneTextSecondary,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                            },
+                                            onClick = {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
+                                                if (pasted.isBlank()) {
+                                                    isError = true
+                                                    statusMessage = "Clipboard is empty."
+                                                } else {
+                                                    otpCode = pasted
                                                     statusMessage = null
-                                                    scope.launch {
-                                                        authRepository.verifyEmailOtp(email, otpCode)
-                                                            .onSuccess {
-                                                                isError = false
-                                                                afterAuthenticated(applyUsername = true)
-                                                            }
-                                                            .onFailure {
-                                                                isError = true
-                                                                statusMessage = it.message ?: "Invalid link or code."
-                                                            }
-                                                        isBusy = false
-                                                    }
-                                                },
-                                            )
-                                        }
+                                                }
+                                            },
+                                        )
+                                        PrimaryActionButton(
+                                            label = "Verify",
+                                            enabled = !isBusy && otpCode.isNotBlank(),
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                isBusy = true
+                                                statusMessage = null
+                                                scope.launch {
+                                                    authRepository.verifyEmailOtp(email, otpCode)
+                                                        .onSuccess {
+                                                            isError = false
+                                                            afterAuthenticated(applyUsername = true)
+                                                        }
+                                                        .onFailure {
+                                                            isError = true
+                                                            statusMessage = it.message ?: "Invalid link or code."
+                                                        }
+                                                    isBusy = false
+                                                }
+                                            },
+                                        )
                                     }
                                 }
                             }

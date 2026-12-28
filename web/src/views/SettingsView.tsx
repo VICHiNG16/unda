@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ChevronRight, Download, Loader2, LogOut, Trash2, X } from 'lucide-react';
+import { Check, ChevronRight, Download, Eye, EyeOff, KeyRound, Loader2, LogOut, Trash2, X } from 'lucide-react';
 import { PLATFORMS, StreamingPlatformId, UserProfile } from '../types';
-import { supabase } from '../lib/supabase';
+import { mapAuthError, supabase } from '../lib/supabase';
 
 interface SettingsViewProps {
   currentUser: UserProfile | null;
@@ -44,6 +44,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showChangePass, setShowChangePass] = useState(false);
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [showConfirmPass, setShowConfirmPass] = useState(false);
+  const [passBusy, setPassBusy] = useState(false);
+  const [passError, setPassError] = useState<string | null>(null);
 
   useEffect(() => {
     setDisplayName(currentUser?.displayName ?? '');
@@ -402,6 +409,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="button"
                   className="setting-row setting-row-btn"
+                  onClick={() => {
+                    setNewPass('');
+                    setConfirmPass('');
+                    setPassError(null);
+                    setShowChangePass(true);
+                  }}
+                >
+                  <div className="row" style={{ gap: 10 }}>
+                    <KeyRound size={16} color="var(--text-muted)" />
+                    <span className="small semibold">Change password</span>
+                  </div>
+                  <ChevronRight size={15} color="var(--text-tertiary)" />
+                </button>
+
+                <button
+                  type="button"
+                  className="setting-row setting-row-btn"
                   onClick={() => setConfirmSignOut(true)}
                 >
                   <div className="row" style={{ gap: 10 }}>
@@ -429,6 +453,97 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
       </main>
+
+      {showChangePass && (
+        <div className="modal-backdrop" onClick={() => setShowChangePass(false)}>
+          <div className="modal-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <h3 className="modal-title">Change password</h3>
+            <div className="col" style={{ gap: 10 }}>
+              <div>
+                <label className="label-txt" htmlFor="chg-pass">New password</label>
+                <div className="input-wrap">
+                  <input
+                    id="chg-pass"
+                    className="input with-right"
+                    type={showNewPass ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    placeholder="At least 6 characters"
+                    value={newPass}
+                    onChange={(e) => { setNewPass(e.target.value); setPassError(null); }}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn input-icon-right"
+                    onClick={() => setShowNewPass((v) => !v)}
+                    aria-label={showNewPass ? 'Hide password' : 'Show password'}
+                  >
+                    {showNewPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="label-txt" htmlFor="chg-pass-confirm">Confirm password</label>
+                <div className="input-wrap">
+                  <input
+                    id="chg-pass-confirm"
+                    className="input with-right"
+                    type={showConfirmPass ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    placeholder="Repeat new password"
+                    value={confirmPass}
+                    onChange={(e) => { setConfirmPass(e.target.value); setPassError(null); }}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn input-icon-right"
+                    onClick={() => setShowConfirmPass((v) => !v)}
+                    aria-label={showConfirmPass ? 'Hide password' : 'Show password'}
+                  >
+                    {showConfirmPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+              {passError && (
+                <div className="tiny" style={{ color: 'var(--error)', fontWeight: 500 }}>
+                  {passError}
+                </div>
+              )}
+            </div>
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-ghost" onClick={() => setShowChangePass(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={passBusy || newPass.length < 6 || !confirmPass}
+                onClick={async () => {
+                  if (!supabase) return;
+                  if (newPass !== confirmPass) {
+                    setPassError('Passwords do not match.');
+                    return;
+                  }
+                  setPassBusy(true);
+                  setPassError(null);
+                  try {
+                    const { error } = await supabase.auth.updateUser({ password: newPass });
+                    if (error) throw error;
+                    setShowChangePass(false);
+                    onNotify('Password updated.');
+                  } catch (err) {
+                    setPassError(mapAuthError(err));
+                  } finally {
+                    setPassBusy(false);
+                  }
+                }}
+              >
+                {passBusy && <Loader2 size={14} className="spin" />}
+                Save password
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmSignOut && (
         <div className="modal-backdrop" onClick={() => setConfirmSignOut(false)}>

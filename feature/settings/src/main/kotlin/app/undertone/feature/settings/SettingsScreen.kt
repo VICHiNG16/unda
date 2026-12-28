@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material3.Icon
@@ -56,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -136,6 +138,11 @@ fun SettingsScreen(
     var feedbackIsError by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showChangePassword by remember { mutableStateOf(false) }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmNewPassword by remember { mutableStateOf("") }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var isUpdatingPassword by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentUser?.id, currentUser?.username, currentUser?.displayName) {
         val u = currentUser
@@ -704,6 +711,19 @@ fun SettingsScreen(
 
                     if (currentUser != null) {
                         UndertoneSettingRow(
+                            title = "Change password",
+                            subtitle = "Update your account password",
+                            icon = Icons.Rounded.LockReset,
+                            showChevron = true,
+                            showDivider = false,
+                            onClick = {
+                                newPassword = ""
+                                confirmNewPassword = ""
+                                passwordError = null
+                                showChangePassword = true
+                            },
+                        )
+                        UndertoneSettingRow(
                             title = "Sign out",
                             icon = Icons.AutoMirrored.Rounded.Logout,
                             showChevron = true,
@@ -730,6 +750,65 @@ fun SettingsScreen(
                             color = if (feedbackIsError) UndertoneError else UndertonePrimary,
                         ),
                         modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    if (showChangePassword) {
+        UndertoneModal(
+            onDismissRequest = { if (!isUpdatingPassword) showChangePassword = false },
+            eyebrow = "SECURITY",
+            title = "Change password",
+            confirmLabel = if (isUpdatingPassword) "Saving..." else "Save password",
+            dismissLabel = "Cancel",
+            confirmEnabled = !isUpdatingPassword && newPassword.length >= 6 && newPassword == confirmNewPassword,
+            onConfirm = {
+                scope.launch {
+                    isUpdatingPassword = true
+                    passwordError = null
+                    authRepository.updatePassword(newPassword)
+                        .onSuccess {
+                            showChangePassword = false
+                            newPassword = ""
+                            confirmNewPassword = ""
+                            feedbackIsError = false
+                            feedback = "Password updated."
+                        }
+                        .onFailure { err ->
+                            passwordError = err.message ?: "Could not update password."
+                        }
+                    isUpdatingPassword = false
+                }
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingsField(
+                    label = "New password",
+                    value = newPassword,
+                    onValueChange = { newPassword = it; passwordError = null },
+                    placeholder = "Min. 6 characters",
+                    isPassword = true,
+                )
+                SettingsField(
+                    label = "Confirm password",
+                    value = confirmNewPassword,
+                    onValueChange = { confirmNewPassword = it; passwordError = null },
+                    placeholder = "Repeat new password",
+                    isPassword = true,
+                    isError = confirmNewPassword.isNotEmpty() && newPassword != confirmNewPassword,
+                )
+                if (confirmNewPassword.isNotEmpty() && newPassword != confirmNewPassword) {
+                    Text(
+                        text = "Passwords do not match.",
+                        style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneError),
+                    )
+                }
+                passwordError?.let { err ->
+                    Text(
+                        text = err,
+                        style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneError),
                     )
                 }
             }
@@ -805,6 +884,7 @@ private fun SettingsField(
     modifier: Modifier = Modifier,
     prefix: String? = null,
     isError: Boolean = false,
+    isPassword: Boolean = false,
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val fieldBg by animateColorAsState(
@@ -866,6 +946,7 @@ private fun SettingsField(
                         MaterialTheme.typography.bodyMedium.copy(color = UndertoneTextPrimary)
                     },
                     cursorBrush = SolidColor(UndertonePrimary),
+                    visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                     modifier = Modifier
                         .fillMaxWidth()
                         .onFocusChanged { isFocused = it.isFocused },

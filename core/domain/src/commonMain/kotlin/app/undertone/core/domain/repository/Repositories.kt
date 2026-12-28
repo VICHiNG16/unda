@@ -29,6 +29,9 @@ interface AuthRepository {
     suspend fun signInWithEmailPassword(email: String, password: String): Result<Unit>
     suspend fun requestEmailOtp(email: String): Result<Unit>
     suspend fun verifyEmailOtp(email: String, token: String): Result<Unit>
+    suspend fun requestPasswordReset(email: String): Result<Unit>
+    suspend fun updatePassword(newPassword: String): Result<Unit>
+    suspend fun importAuthCallback(rawUri: String): Result<Boolean>
     suspend fun signInWithGoogleOAuth(): Result<Unit>
     suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String?): Result<Unit>
     suspend fun checkUsernameAvailable(username: String): Result<Boolean>

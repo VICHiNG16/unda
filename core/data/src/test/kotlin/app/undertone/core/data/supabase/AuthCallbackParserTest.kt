@@ -76,11 +76,34 @@ class AuthCallbackParserTest {
         )
         assertTrue(
             AuthCallbackParser.friendlyErrorMessage(RuntimeException("over_email_send_rate_limit"))
-                .contains("Supabase Free email rate limit"),
+                .contains("Too many email requests"),
+        )
+        assertTrue(
+            AuthCallbackParser.friendlyErrorMessage(RuntimeException("same_password"))
+                .contains("different from your current password"),
         )
         assertTrue(
             AuthCallbackParser.friendlyErrorMessage(RuntimeException("otp_expired"))
                 .contains("expired"),
+        )
+    }
+
+    @Test
+    fun detectsPasswordRecoveryCallback() {
+        assertTrue(
+            AuthCallbackParser.isPasswordRecoveryCallback(
+                "unda://login-callback#access_token=abc&refresh_token=def&type=recovery",
+            ),
+        )
+        assertTrue(
+            !AuthCallbackParser.isPasswordRecoveryCallback(
+                "unda://login-callback#access_token=abc&refresh_token=def&type=recovery_done",
+            ),
+        )
+        assertTrue(
+            !AuthCallbackParser.isPasswordRecoveryCallback(
+                "https://viching16.github.io/unda/auth/v1/verify?token_hash=99aa&type=magiclink",
+            ),
         )
     }
 }

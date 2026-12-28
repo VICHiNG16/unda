@@ -160,7 +160,21 @@ class AuthRepositoryImpl(
             },
         )
         if (!response.status.isSuccess()) {
-            error(response.bodyAsText())
+            val errBody = response.bodyAsText()
+            if (errBody.contains("email_exists", ignoreCase = true)) {
+                val signInAttempt = runCatching {
+                    sb.auth.signInWith(Email) {
+                        this.email = trimmedEmail
+                        this.password = password
+                    }
+                }
+                if (signInAttempt.isSuccess) {
+                    prefs?.setDemoModeEnabled(false)
+                    profileRefreshTrigger.value += 1
+                    return@runCatching true
+                }
+            }
+            error(errBody)
         }
         sb.auth.signInWith(Email) {
             this.email = trimmedEmail
@@ -183,9 +197,49 @@ class AuthRepositoryImpl(
 
     override suspend fun requestEmailOtp(email: String): Result<Unit> = runCatching {
         val sb = client ?: error("Supabase backend is not configured in local.properties")
-        sb.auth.signInWith(OTP, redirectUrl = AuthCallbackParser.REDIRECT_URL) {
+        sb.auth.signInWith(OTP, redirectUrl = AuthCallbackParser.ANDROID_AUTH_BRIDGE_URL) {
             this.email = email.trim()
         }
+    }.mapAuthError()
+
+    override suspend fun requestPasswordReset(email: String): Result<Unit> = runCatching {
+        val sb = client ?: error("Supabase backend is not configured in local.properties")
+        sb.auth.resetPasswordForEmail(
+            email = email.trim(),
+            redirectUrl = AuthCallbackParser.ANDROID_RECOVERY_BRIDGE_URL,
+        )
+    }.mapAuthError()
+
+    override suspend fun updatePassword(newPassword: String): Result<Unit> = runCatching {
+        require(newPassword.length >= 6) { "Password must be at least 6 characters." }
+        val sb = client ?: error("Supabase backend is not configured in local.properties")
+        sb.auth.updateUser {
+            password = newPassword
+        }
+        profileRefreshTrigger.value += 1
+    }.mapAuthError()
+
+    override suspend fun importAuthCallback(rawUri: String): Result<Boolean> = runCatching {
+        val sb = client ?: error("Supabase backend is not configured in local.properties")
+        when (val parsed = AuthCallbackParser.parse(rawUri)) {
+            is ParsedAuthInput.SessionTokens -> {
+                sb.auth.importAuthToken(
+                    accessToken = parsed.accessToken,
+                    refreshToken = parsed.refreshToken,
+                    retrieveUser = true,
+                    autoRefresh = true,
+                )
+            }
+            is ParsedAuthInput.VerifyTokenHash -> {
+                sb.auth.verifyEmailOtp(type = parsed.otpType, tokenHash = parsed.tokenHash)
+            }
+            is ParsedAuthInput.PlainOtpCode -> {
+                throw IllegalArgumentException("Invalid sign-in link.")
+            }
+        }
+        prefs?.setDemoModeEnabled(false)
+        profileRefreshTrigger.value += 1
+        AuthCallbackParser.isPasswordRecoveryCallback(rawUri)
     }.mapAuthError()
 
     override suspend fun verifyEmailOtp(email: String, token: String): Result<Unit> = runCatching {
@@ -228,7 +282,7 @@ class AuthRepositoryImpl(
 
     override suspend fun signInWithGoogleOAuth(): Result<Unit> = runCatching {
         val sb = client ?: error("Supabase backend is not configured in local.properties")
-        sb.auth.signInWith(Google, redirectUrl = AuthCallbackParser.REDIRECT_URL)
+        sb.auth.signInWith(Google, redirectUrl = AuthCallbackParser.ANDROID_AUTH_BRIDGE_URL)
     }.mapAuthError()
 
     override suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String?): Result<Unit> = runCatching {
