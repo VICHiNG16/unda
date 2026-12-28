@@ -8,17 +8,31 @@ on:
 jobs:
   backup:
     runs-on: ubuntu-latest
-    if: ${{ secrets.SUPABASE_DB_URL != '' }}
     steps:
+      - name: Check database secret
+        id: check
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
+        run: |
+          if [ -n "${DB_URL:-}" ] && [ -n "${AGE_RECIPIENT:-}" ]; then
+            echo "has_db=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_db=false" >> "$GITHUB_OUTPUT"
+            echo "SUPABASE_DB_URL or BACKUP_AGE_PUBLIC_KEY not configured; skipping backup."
+          fi
       - name: Install pg_dump and age
+        if: steps.check.outputs.has_db == 'true'
         run: sudo apt-get update && sudo apt-get install -y postgresql-client age
       - name: Dump and encrypt
+        if: steps.check.outputs.has_db == 'true'
         env:
           DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
         run: |
           pg_dump "$DB_URL" --format=custom --no-owner | age -r "$AGE_RECIPIENT" -o "unda-$(date +%F).dump.age"
       - name: Upload encrypted backup artifact
+        if: steps.check.outputs.has_db == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: db-backup-${{ github.run_id }}

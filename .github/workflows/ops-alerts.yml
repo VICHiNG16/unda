@@ -8,7 +8,6 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    if: ${{ secrets.SUPABASE_URL != '' && secrets.SUPABASE_SERVICE_ROLE_KEY != '' }}
     permissions:
       issues: write
     steps:
@@ -17,6 +16,10 @@ jobs:
           URL: ${{ secrets.SUPABASE_URL }}
           KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
+          if [ -z "${URL:-}" ] || [ -z "${KEY:-}" ]; then
+            echo "Supabase secrets not configured; skipping ops alerts check."
+            exit 0
+          fi
           ALERTS=$(curl -fsS "${URL}/rest/v1/ops_alerts?resolved=eq.false&select=id,kind,message" \
             -H "apikey: ${KEY}" -H "Authorization: Bearer ${KEY}")
           echo "$ALERTS"
