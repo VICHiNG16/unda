@@ -2,26 +2,21 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Home, Loader2, Settings, User, Users } from 'lucide-react';
 import { BrandLogo, FloatingMiniPlayer } from './components/Shared';
 import {
-  buildDemoFeed,
-  buildDemoProfileDetail,
-  DEMO_FRIENDS,
-  DEMO_ME,
-  DEMO_REQUESTS,
-} from './lib/demoData';
-import { enrichFeedItem } from './lib/feedStatus';
-import { previewPlayer, PreviewState } from './lib/previewPlayer';
-import { INITIAL_URL_INFO, isSupabaseConfigured, mapAuthError, supabase } from './lib/supabase';
-import {
   FeedItem,
   FeedReactionSummary,
   FriendRequestItem,
   FriendSummary,
+  ListenHistoryItem,
   normalizePlatformId,
   StreamingPlatformId,
+  TrackSummary,
   UserProfile,
   UserProfileDetail,
   VibeEmoji,
 } from './types';
+import { enrichFeedItem } from './lib/feedStatus';
+import { previewPlayer, PreviewState } from './lib/previewPlayer';
+import { INITIAL_URL_INFO, isSupabaseConfigured, mapAuthError, supabase } from './lib/supabase';
 import { AuthView } from './views/AuthView';
 import { FeedView } from './views/FeedView';
 import { FriendsView } from './views/FriendsView';
@@ -105,10 +100,164 @@ function mapFeedRow(row: Record<string, unknown>, serverNowMs: number): FeedItem
   );
 }
 
+const LOCAL_LISTENS_KEY = 'unda_local_listens';
+const GUEST_MODE_KEY = 'unda_guest_mode';
+
+function readLocalListens(): ListenHistoryItem[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_LISTENS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalListens(items: ListenHistoryItem[]) {
+  try {
+    localStorage.setItem(LOCAL_LISTENS_KEY, JSON.stringify(items.slice(0, 500)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+async function lookupPublicArtwork(artist: string, title: string): Promise<Partial<TrackSummary>> {
+  const term = `${artist} ${title}`.trim();
+  if (!term) return {};
+  try {
+    const res = await fetch(
+      `https://itunes.apple.com/search?entity=song&limit=1&term=${encodeURIComponent(term)}`,
+    );
+    if (!res.ok) return {};
+    const json = await res.json();
+    const hit = json?.results?.[0];
+    if (!hit) return {};
+    const art100 = typeof hit.artworkUrl100 === 'string' ? hit.artworkUrl100 : null;
+    return {
+      album: typeof hit.collectionName === 'string' ? hit.collectionName : null,
+      coverUrl: art100 ? art100.replace(/100x100bb/i, '300x300bb') : null,
+      itunesId: typeof hit.trackId === 'number' ? hit.trackId : null,
+      itunesTrackUrl: typeof hit.trackViewUrl === 'string' ? hit.trackViewUrl : null,
+      durationMs: typeof hit.trackTimeMillis === 'number' ? hit.trackTimeMillis : null,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function computeStreakDays(listens: ListenHistoryItem[]): number {
+  if (listens.length === 0) return 0;
+  const dayKeys = new Set<string>();
+  for (const l of listens) {
+    if (!l.playedAtEpochMs) continue;
+    const d = new Date(l.playedAtEpochMs);
+    dayKeys.add(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`);
+  }
+  const cursor = new Date();
+  cursor.setHours(0, 0, 0, 0);
+  let streak = 0;
+  const todayKey = `${cursor.getFullYear()}-${cursor.getMonth()}-${cursor.getDate()}`;
+  if (!dayKeys.has(todayKey)) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  while (dayKeys.has(`${cursor.getFullYear()}-${cursor.getMonth()}-${cursor.getDate()}`)) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
+function buildLocalProfileDetail(allListens: ListenHistoryItem[], historyDays: number): UserProfileDetail {
+  const now = Date.now();
+  const sinceMs = now - historyDays * 86_400_000;
+  const weekSinceMs = now - 7 * 86_400_000;
+  const listens = allListens
+    .filter((l) => l.playedAtEpochMs >= sinceMs)
+    .sort((a, b) => b.playedAtEpochMs - a.playedAtEpochMs);
+
+  let totalListenMs = 0;
+  const uniqueTrackSet = new Set<string>();
+  const uniqueArtistSet = new Set<string>();
+  const hourCounts = new Map<number, number>();
+  const platformCounts = new Map<StreamingPlatformId, number>();
+  const artistWeekCounts = new Map<string, { name: string; plays: number }>();
+  const topTrackCounts = new Map<string, { track: TrackSummary; plays: number }>();
+
+  for (const l of listens) {
+    totalListenMs += Math.max(0, l.playedMs || 0);
+    const aKey = l.track.artist.trim().toLowerCase();
+    const tKey = `${aKey}::${l.track.title.trim().toLowerCase()}`;
+    uniqueTrackSet.add(tKey);
+    if (aKey) uniqueArtistSet.add(aKey);
+    if (l.playedAtEpochMs) {
+      const h = new Date(l.playedAtEpochMs).getHours();
+      hourCounts.set(h, (hourCounts.get(h) ?? 0) + 1);
+    }
+    platformCounts.set(l.sourceApp, (platformCounts.get(l.sourceApp) ?? 0) + 1);
+    if (l.playedAtEpochMs >= weekSinceMs && aKey) {
+      const prevA = artistWeekCounts.get(aKey) ?? { name: l.track.artist, plays: 0 };
+      prevA.plays += 1;
+      artistWeekCounts.set(aKey, prevA);
+    }
+    const prevT = topTrackCounts.get(tKey) ?? { track: l.track, plays: 0 };
+    prevT.plays += 1;
+    if (!prevT.track.coverUrl && l.track.coverUrl) prevT.track = l.track;
+    topTrackCounts.set(tKey, prevT);
+  }
+
+  let peakHour: number | null = null;
+  let peakCnt = 0;
+  hourCounts.forEach((c, h) => {
+    if (c > peakCnt) {
+      peakCnt = c;
+      peakHour = h;
+    }
+  });
+
+  return {
+    profile: {
+      id: 'local-me',
+      username: 'local',
+      displayName: 'Your listening',
+      sharing: false,
+      ghostUntilEpochMs: null,
+      historyDays,
+    },
+    isFriend: false,
+    nowPlaying: null,
+    recentListens: listens,
+    topArtistsThisWeek: Array.from(artistWeekCounts.values())
+      .sort((a, b) => b.plays - a.plays)
+      .slice(0, 8)
+      .map((a) => ({ artistName: a.name, plays: a.plays })),
+    stats: {
+      totalListens: listens.length,
+      totalListenMs,
+      uniqueTracks: uniqueTrackSet.size,
+      uniqueArtists: uniqueArtistSet.size,
+      streakDays: computeStreakDays(listens),
+      peakHourLocal: peakHour,
+      platformBreakdown: Array.from(platformCounts.entries())
+        .map(([sourceApp, plays]) => ({ sourceApp, plays }))
+        .sort((a, b) => b.plays - a.plays),
+      topTracks: Array.from(topTrackCounts.values())
+        .sort((a, b) => b.plays - a.plays)
+        .slice(0, 8),
+    },
+  };
+}
+
 export function App() {
   const [authReady, setAuthReady] = useState(false);
   const [sessionUserId, setSessionUserId] = useState<string | null>(null);
-  const [isDemo, setIsDemo] = useState(false);
+  const [guestMode, setGuestMode] = useState(() => localStorage.getItem(GUEST_MODE_KEY) === '1');
+  const [localListens, setLocalListens] = useState<ListenHistoryItem[]>(() => readLocalListens());
+  const [localHistoryDays, setLocalHistoryDays] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('unda_local_history_days'));
+    return saved === 14 || saved === 30 || saved === 90 ? saved : 30;
+  });
+  const flushedLocalRef = useRef(false);
   const [showAuth, setShowAuth] = useState(false);
   const [recoveryMode, setRecoveryMode] = useState(() => INITIAL_URL_INFO.mode === 'recovery');
   const [recoveryPass, setRecoveryPass] = useState('');
@@ -217,7 +366,8 @@ export function App() {
         return;
       }
       if (sess?.user) {
-        setIsDemo(false);
+        localStorage.removeItem(GUEST_MODE_KEY);
+        setGuestMode(false);
         setShowAuth(false);
         maybeBounceAndroid(sess, ev);
       }
@@ -297,10 +447,10 @@ export function App() {
 
   const loadProfileDetail = useCallback(
     async (targetId: string, asMine: boolean) => {
-      if (isDemo || !supabase || !sessionUserId) {
-        const d = buildDemoProfileDetail(targetId);
-        if (asMine) setMyDetail({ ...d, profile: currentUser ?? DEMO_ME });
-        else setFriendDetail(d);
+      if (!supabase || !sessionUserId) {
+        if (asMine) {
+          setMyDetail(buildLocalProfileDetail(localListens, localHistoryDays));
+        }
         return;
       }
       const { data, error } = await supabase.rpc('get_user_profile_detail', { p_target_id: targetId });
@@ -386,25 +536,68 @@ export function App() {
       if (asMine) setMyDetail(detail);
       else setFriendDetail(detail);
     },
-    [isDemo, sessionUserId, currentUser, notify],
+    [sessionUserId, localListens, localHistoryDays, notify],
   );
 
-  // Hydrate demo vs live ONLY when auth mode or signed-in user ID changes
+  // Flush any real local listens saved before signing in to Supabase once
   useEffect(() => {
     if (!authReady) return;
-    if (isDemo) {
-      setCurrentUser({ ...DEMO_ME });
-      setFeedItems(buildDemoFeed());
-      setFriends(DEMO_FRIENDS);
-      setRequests(DEMO_REQUESTS);
-      setMyDetail(buildDemoProfileDetail('demo-me'));
+    if (!sessionUserId) {
+      flushedLocalRef.current = false;
+      setCurrentUser(null);
+      setFeedItems([]);
+      setFriends([]);
+      setRequests([]);
+      setMyDetail(buildLocalProfileDetail(localListens, localHistoryDays));
       setFeedError(null);
-    } else if (sessionUserId) {
-      loadAllLive(sessionUserId);
-      loadProfileDetail(sessionUserId, true);
+      return;
     }
+
+    const sb = supabase;
+    const syncAndLoad = async () => {
+      if (sb && !flushedLocalRef.current) {
+        const pending = readLocalListens();
+        if (pending.length > 0) {
+          flushedLocalRef.current = true;
+          const cutoff = Date.now() - 14 * 86_400_000;
+          const payload = pending
+            .filter((l) => l.playedAtEpochMs >= cutoff)
+            .slice(0, 100)
+            .map((l) => ({
+              played_at: new Date(l.playedAtEpochMs).toISOString(),
+              artist: l.track.artist,
+              title: l.track.title,
+              duration_ms: l.track.durationMs ?? null,
+              played_ms: Math.max(30_000, l.playedMs || l.track.durationMs || 210_000),
+              source_app: l.sourceApp,
+              source_pkg: 'app.unda.web',
+            }));
+          if (payload.length > 0) {
+            const { error } = await sb.rpc('report_listens', { p_items: payload });
+            if (!error) {
+              localStorage.removeItem(LOCAL_LISTENS_KEY);
+              setLocalListens([]);
+            } else {
+              flushedLocalRef.current = false;
+            }
+          } else {
+            localStorage.removeItem(LOCAL_LISTENS_KEY);
+            setLocalListens([]);
+          }
+        }
+      }
+      await loadAllLive(sessionUserId);
+      await loadProfileDetail(sessionUserId, true);
+    };
+    syncAndLoad();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authReady, isDemo, sessionUserId]);
+  }, [authReady, sessionUserId]);
+
+  useEffect(() => {
+    if (!sessionUserId) {
+      setMyDetail(buildLocalProfileDetail(localListens, localHistoryDays));
+    }
+  }, [sessionUserId, localListens, localHistoryDays]);
 
   const handleToggleVibe = useCallback(
     async (item: FeedItem, emoji: VibeEmoji) => {
@@ -437,7 +630,7 @@ export function App() {
         }),
       );
 
-      if (!isDemo && supabase && sessionUserId) {
+      if (supabase && sessionUserId) {
         const { error } = await supabase.rpc('toggle_feed_reaction', {
           p_target_user: item.userId,
           p_raw_key_hex: item.rawKeyHex,
@@ -449,17 +642,13 @@ export function App() {
         }
       }
     },
-    [isDemo, sessionUserId, currentUser?.username, notify, loadAllLive],
+    [sessionUserId, currentUser?.username, notify, loadAllLive],
   );
 
   const handleSearchUsers = useCallback(
     async (query: string): Promise<FriendSummary[]> => {
       const q = query.trim().toLowerCase();
-      if (isDemo || !supabase || !sessionUserId) {
-        return DEMO_FRIENDS.filter(
-          (f) => f.username.toLowerCase().includes(q) || (f.displayName ?? '').toLowerCase().includes(q),
-        );
-      }
+      if (!supabase || !sessionUserId) return [];
       const safe = q.replace(/[%_,()]/g, '');
       if (safe.length < 2) return [];
       const { data, error } = await supabase
@@ -475,16 +664,16 @@ export function App() {
         displayName: p.display_name,
       }));
     },
-    [isDemo, sessionUserId],
+    [sessionUserId],
   );
 
   const incomingCount = requests.filter((r) => r.incoming).length;
 
   function openProfile(uid: string) {
-    if (uid === sessionUserId || uid === 'demo-me') {
+    if (uid === sessionUserId || uid === 'local-me') {
       setViewingUserId(null);
       setTab('profile');
-      if (sessionUserId && !isDemo) loadProfileDetail(sessionUserId, true);
+      if (sessionUserId) loadProfileDetail(sessionUserId, true);
       return;
     }
     setViewingUserId(uid);
@@ -509,13 +698,12 @@ export function App() {
         <InviteLandingView
           code={inviteCode}
           isAuthenticated={Boolean(sessionUserId)}
-          isDemo={isDemo}
           onDismiss={clearInvite}
-          onGoToAuth={() => { clearInvite(); setShowAuth(true); setIsDemo(false); }}
+          onGoToAuth={() => { clearInvite(); setShowAuth(true); }}
           onAccepted={() => {
             clearInvite();
             setTab('friends');
-            if (sessionUserId && !isDemo) loadAllLive(sessionUserId);
+            if (sessionUserId) loadAllLive(sessionUserId);
           }}
         />
       </div>
@@ -715,13 +903,23 @@ export function App() {
     );
   }
 
-  const showOnboarding = showAuth || (!sessionUserId && !isDemo);
+  const showOnboarding = showAuth || (!sessionUserId && !guestMode);
   if (showOnboarding) {
     return (
       <div className="app-shell">
         <AuthView
-          onEnterDemo={() => { setIsDemo(true); setShowAuth(false); setTab('feed'); }}
-          onAuthenticated={() => { setIsDemo(false); setShowAuth(false); setTab('feed'); }}
+          onContinueWithoutAccount={() => {
+            localStorage.setItem(GUEST_MODE_KEY, '1');
+            setGuestMode(true);
+            setShowAuth(false);
+            setTab('profile');
+          }}
+          onAuthenticated={() => {
+            localStorage.removeItem(GUEST_MODE_KEY);
+            setGuestMode(false);
+            setShowAuth(false);
+            setTab('feed');
+          }}
         />
       </div>
     );
@@ -744,7 +942,7 @@ export function App() {
           detail={friendDetail}
           viewerDetail={myDetail}
           isOwnProfile={false}
-          isDemo={isDemo}
+          isSignedIn={Boolean(sessionUserId)}
           nowMs={nowMs}
           preferredPlatform={preferredPlatform}
           previewState={previewState}
@@ -752,7 +950,7 @@ export function App() {
           onBack={() => { setViewingUserId(null); setFriendDetail(null); }}
           onTogglePreview={(key, track) => previewPlayer.toggle(key, track)}
           onRemoveFriend={async () => {
-            if (!isDemo && supabase && sessionUserId) {
+            if (supabase && sessionUserId) {
               const { error } = await supabase.rpc('remove_friend', { p_friend_id: viewingUserId });
               if (error) { notify(mapAuthError(error), true); return; }
               loadAllLive(sessionUserId);
@@ -763,7 +961,7 @@ export function App() {
             notify('Friend removed.');
           }}
           onBlockUser={async () => {
-            if (!isDemo && supabase && sessionUserId) {
+            if (supabase && sessionUserId) {
               const { error } = await supabase.rpc('block_user', { p_target_id: viewingUserId });
               if (error) { notify(mapAuthError(error), true); return; }
               loadAllLive(sessionUserId);
@@ -778,26 +976,24 @@ export function App() {
       ) : tab === 'feed' ? (
         <FeedView
           items={feedItems}
-          isDemo={isDemo}
+          isSignedIn={Boolean(sessionUserId)}
           isLoading={feedLoading}
           error={feedError}
           nowMs={nowMs}
           preferredPlatform={preferredPlatform}
           previewState={previewState}
           currentUser={currentUser}
-          isBackendConfigured={isSupabaseConfigured}
           onRefresh={() => {
-            if (isDemo) setFeedItems(buildDemoFeed());
-            else if (sessionUserId) loadAllLive(sessionUserId);
+            if (sessionUserId) loadAllLive(sessionUserId);
           }}
           onTogglePreview={(key, item) => previewPlayer.toggle(key, item.track)}
           onOpenProfile={openProfile}
           onOpenFriends={() => setTab('friends')}
-          onOpenAuth={() => { setIsDemo(false); setShowAuth(true); }}
+          onOpenAuth={() => setShowAuth(true)}
           onToggleVibe={handleToggleVibe}
           onStopIncognito={async () => {
             setCurrentUser((u) => (u ? { ...u, ghostUntilEpochMs: null } : u));
-            if (!isDemo && supabase && sessionUserId) {
+            if (supabase && sessionUserId) {
               await supabase.from('profiles').update({ ghost_until: null }).eq('id', sessionUserId);
             }
             notify('Incognito stopped.');
@@ -817,15 +1013,13 @@ export function App() {
         />
       ) : tab === 'friends' ? (
         <FriendsView
+          isSignedIn={Boolean(sessionUserId)}
           friends={friends}
           requests={requests}
           feedItems={feedItems}
           onSearchUsers={handleSearchUsers}
           onSendRequest={async (username) => {
-            if (isDemo || !supabase || !sessionUserId) {
-              notify(`Demo request sent to @${username}`);
-              return;
-            }
+            if (!supabase || !sessionUserId) return;
             const { error } = await supabase.rpc('send_friend_request', { p_username: username });
             if (error) notify(mapAuthError(error), true);
             else {
@@ -834,17 +1028,7 @@ export function App() {
             }
           }}
           onRespondRequest={async (userId, accept) => {
-            if (isDemo || !supabase || !sessionUserId) {
-              const req = requests.find((r) => r.userId === userId);
-              setRequests((prev) => prev.filter((r) => r.userId !== userId));
-              if (accept && req) {
-                setFriends((prev) => [...prev, { userId: req.userId, username: req.username, displayName: req.displayName }]);
-                notify(`You are now friends with @${req.username}.`);
-              } else {
-                notify('Request updated.');
-              }
-              return;
-            }
+            if (!supabase || !sessionUserId) return;
             const { error } = await supabase.rpc('respond_friend_request', { p_other_user: userId, p_accept: accept });
             if (error) notify(mapAuthError(error), true);
             else {
@@ -853,16 +1037,13 @@ export function App() {
             }
           }}
           onCreateInviteLink={async () => {
-            if (isDemo || !supabase) return `${buildWebBaseUrl()}/i/DEMO123`;
+            if (!supabase) throw new Error('Server not configured.');
             const { data, error } = await supabase.rpc('create_invite_link');
             if (error || !data) throw new Error(mapAuthError(error));
             return `${buildWebBaseUrl()}/i/${data}`;
           }}
           onRedeemInviteCode={async (code) => {
-            if (isDemo || !supabase || !sessionUserId) {
-              notify(`Demo invite "${code}" accepted.`);
-              return;
-            }
+            if (!supabase || !sessionUserId) return;
             const { error } = await supabase.rpc('redeem_invite_link', { p_code: code });
             if (error) notify(mapAuthError(error), true);
             else {
@@ -871,6 +1052,7 @@ export function App() {
             }
           }}
           onOpenProfile={openProfile}
+          onOpenAuth={() => setShowAuth(true)}
           onNotify={notify}
         />
       ) : tab === 'profile' ? (
@@ -879,13 +1061,14 @@ export function App() {
             detail={myDetail}
             viewerDetail={myDetail}
             isOwnProfile
-            isDemo={isDemo}
+            isSignedIn={Boolean(sessionUserId)}
             nowMs={nowMs}
             preferredPlatform={preferredPlatform}
             previewState={previewState}
             currentUser={currentUser}
+            onOpenAuth={() => setShowAuth(true)}
             onReactivateVisibility={async () => {
-              if (!isDemo && supabase && sessionUserId) {
+              if (supabase && sessionUserId) {
                 await supabase.from('profiles').update({ sharing: 1, ghost_until: null }).eq('id', sessionUserId);
               }
               setCurrentUser((u) => (u ? { ...u, sharing: true, ghostUntilEpochMs: null } : u));
@@ -893,11 +1076,36 @@ export function App() {
             }}
             onTogglePreview={(key, track) => previewPlayer.toggle(key, track)}
             onRefresh={() => {
-              if (isDemo) setMyDetail(buildDemoProfileDetail('demo-me'));
-              else if (sessionUserId) loadProfileDetail(sessionUserId, true);
+              if (sessionUserId) loadProfileDetail(sessionUserId, true);
+              else setMyDetail(buildLocalProfileDetail(localListens, localHistoryDays));
             }}
             onPublishManual={async (title, artist) => {
-              if (!supabase || !sessionUserId) return;
+              if (!supabase || !sessionUserId) {
+                const enriched = await lookupPublicArtwork(artist, title);
+                const durationMs = enriched.durationMs ?? 210_000;
+                const entry: ListenHistoryItem = {
+                  playedAtEpochMs: Date.now(),
+                  sourceApp: 'other',
+                  playedMs: Math.max(30_000, durationMs),
+                  track: {
+                    id: null,
+                    title,
+                    artist,
+                    album: enriched.album ?? null,
+                    coverUrl: enriched.coverUrl ?? null,
+                    durationMs,
+                    itunesId: enriched.itunesId ?? null,
+                    itunesTrackUrl: enriched.itunesTrackUrl ?? null,
+                  },
+                };
+                setLocalListens((prev) => {
+                  const next = [entry, ...prev];
+                  writeLocalListens(next);
+                  return next;
+                });
+                notify('Track saved to your local archive.');
+                return;
+              }
               const deviceId = localStorage.getItem('ut_web_device_id') ?? crypto.randomUUID();
               localStorage.setItem('ut_web_device_id', deviceId);
               const nextSeq = Number(localStorage.getItem('ut_web_device_seq') ?? '0') + 1;
@@ -928,7 +1136,6 @@ export function App() {
       ) : (
         <SettingsView
           currentUser={currentUser}
-          isDemo={isDemo}
           isBackendConfigured={isSupabaseConfigured}
           preferredPlatform={preferredPlatform}
           onPreferredPlatformChange={(p) => {
@@ -936,10 +1143,7 @@ export function App() {
             localStorage.setItem('ut_preferred_platform', p);
           }}
           onUpdateProfile={async (username, displayName) => {
-            if (!supabase || isDemo) {
-              setCurrentUser((u) => (u ? { ...u, username, displayName } : u));
-              return;
-            }
+            if (!supabase || !sessionUserId) return;
             const { data, error } = await supabase.rpc('ensure_profile', {
               p_username: username,
               p_display_name: displayName,
@@ -953,14 +1157,22 @@ export function App() {
               ghostUntilEpochMs: currentUser?.ghostUntilEpochMs ?? null,
               historyDays: data.history_days ?? 30,
             });
-            if (sessionUserId) loadProfileDetail(sessionUserId, true);
+            loadProfileDetail(sessionUserId, true);
           }}
           onUpdatePrivacy={async (patch) => {
+            if (!sessionUserId) {
+              if (patch.historyDays !== undefined) {
+                setLocalHistoryDays(patch.historyDays);
+                localStorage.setItem('unda_local_history_days', String(patch.historyDays));
+                notify('Setting saved.');
+              }
+              return;
+            }
             const nextGhost = 'ghostUntilEpochMs' in patch ? patch.ghostUntilEpochMs : currentUser?.ghostUntilEpochMs;
             const nextSharing = patch.sharing ?? currentUser?.sharing ?? true;
             const nextDays = patch.historyDays ?? currentUser?.historyDays ?? 30;
             setCurrentUser((u) => (u ? { ...u, sharing: nextSharing, ghostUntilEpochMs: nextGhost ?? null, historyDays: nextDays } : u));
-            if (!isDemo && supabase && sessionUserId) {
+            if (supabase) {
               const dbPatch: Record<string, unknown> = {};
               if (patch.sharing !== undefined) dbPatch.sharing = patch.sharing ? 1 : 0;
               if ('ghostUntilEpochMs' in patch) dbPatch.ghost_until = patch.ghostUntilEpochMs ? new Date(patch.ghostUntilEpochMs).toISOString() : null;
@@ -970,7 +1182,9 @@ export function App() {
             notify('Setting saved.');
           }}
           onExportData={async () => {
-            if (isDemo || !supabase) return JSON.stringify({ mode: 'demo', profile: DEMO_ME }, null, 2);
+            if (!supabase || !sessionUserId) {
+              return JSON.stringify({ mode: 'local', listens: localListens }, null, 2);
+            }
             const { data, error } = await supabase.rpc('export_my_data');
             if (error) throw new Error(mapAuthError(error));
             return JSON.stringify(data, null, 2);
@@ -979,7 +1193,6 @@ export function App() {
             await supabase?.auth.signOut();
             setSessionUserId(null);
             setCurrentUser(null);
-            setIsDemo(false);
             setShowAuth(true);
             notify('Signed out.');
           }}
@@ -998,16 +1211,11 @@ export function App() {
             setFeedItems([]);
             setFriends([]);
             setRequests([]);
-            setIsDemo(false);
             setShowAuth(true);
             await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
             notify('Account permanently deleted.');
           }}
-          onOpenAuth={() => { setIsDemo(false); setShowAuth(true); }}
-          onToggleDemo={(enabled) => {
-            setIsDemo(enabled);
-            if (enabled) setTab('feed');
-          }}
+          onOpenAuth={() => setShowAuth(true)}
           onNotify={notify}
         />
       )}
@@ -1054,7 +1262,7 @@ export function App() {
               setViewingUserId(null);
               setFriendDetail(null);
               setTab('profile');
-              if (sessionUserId && !isDemo) loadProfileDetail(sessionUserId, true);
+              if (sessionUserId) loadProfileDetail(sessionUserId, true);
             }}
           >
             <User size={18} strokeWidth={!viewingUserId && tab === 'profile' ? 2.1 : 1.7} />

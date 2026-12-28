@@ -11,11 +11,11 @@ import {
 } from '../lib/supabase';
 
 interface AuthViewProps {
-  onEnterDemo: () => void;
+  onContinueWithoutAccount: () => void;
   onAuthenticated: () => void;
 }
 
-export const AuthView: React.FC<AuthViewProps> = ({ onEnterDemo, onAuthenticated }) => {
+export const AuthView: React.FC<AuthViewProps> = ({ onContinueWithoutAccount, onAuthenticated }) => {
   const [isSignUp, setIsSignUp] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
   const [email, setEmail] = useState('');
@@ -56,7 +56,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onEnterDemo, onAuthenticated
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!supabase) {
-      setMessage({ text: 'Supabase server is not configured. Use demo mode.', isError: true });
+      setMessage({ text: 'Server is not configured. Continue without an account to save tracks locally.', isError: true });
       return;
     }
 
@@ -439,8 +439,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ onEnterDemo, onAuthenticated
         )}
       </div>
 
-      <button type="button" className="btn btn-outline btn-full" onClick={onEnterDemo}>
-        Explore demo mode (live Deezer previews)
+      <button type="button" className="btn btn-outline btn-full" onClick={onContinueWithoutAccount}>
+        Continue without an account
       </button>
     </div>
   );

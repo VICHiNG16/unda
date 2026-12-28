@@ -2,6 +2,7 @@ package app.undertone
 
 import android.app.Application
 import androidx.room.Room
+import app.undertone.core.data.local.MIGRATION_1_2
 import app.undertone.core.data.local.UndertoneDatabase
 import app.undertone.core.data.local.UserPreferencesDataSource
 import app.undertone.core.data.repository.AuthRepositoryImpl
@@ -33,18 +34,43 @@ val appModule = module {
             androidContext(),
             UndertoneDatabase::class.java,
             "undertone.db",
-        ).build()
+        )
+            .addMigrations(MIGRATION_1_2)
+            .fallbackToDestructiveMigration()
+            .build()
     }
     single { get<UndertoneDatabase>().outboxDao() }
+    single { get<UndertoneDatabase>().localListenDao() }
     single { get<UndertoneDatabase>().feedCacheDao() }
     single { get<UndertoneDatabase>().packageOverrideDao() }
     single { UserPreferencesDataSource(androidContext()) }
     single { SupabaseProvider.createHolder(context = androidContext()) }
 
-    single<OutboxRepository> { OutboxRepositoryImpl(androidContext(), get(), get(), get<SupabaseClientHolder>().client) }
-    single<AuthRepository> { AuthRepositoryImpl(get<SupabaseClientHolder>().client, get()) }
+    single<OutboxRepository> {
+        OutboxRepositoryImpl(
+            context = androidContext(),
+            outboxDao = get(),
+            prefs = get(),
+            supabaseClient = get<SupabaseClientHolder>().client,
+            localListenDao = get(),
+        )
+    }
+    single<AuthRepository> {
+        AuthRepositoryImpl(
+            client = get<SupabaseClientHolder>().client,
+            prefs = get(),
+            localListenDao = get(),
+        )
+    }
     single<FeedRepository> { FeedRepositoryImpl(get<SupabaseClientHolder>().client, get(), get()) }
-    single<FriendsRepository> { FriendsRepositoryImpl(get<SupabaseClientHolder>().client, get()) }
+    single<FriendsRepository> {
+        FriendsRepositoryImpl(
+            client = get<SupabaseClientHolder>().client,
+            prefs = get(),
+            localListenDao = get(),
+            outboxDao = get(),
+        )
+    }
     single<SettingsRepository> { SettingsRepositoryImpl(get(), get(), get<SupabaseClientHolder>().client) }
 
     single { DetectionCoordinator(outboxRepository = get(), ownPackageName = androidContext().packageName) }

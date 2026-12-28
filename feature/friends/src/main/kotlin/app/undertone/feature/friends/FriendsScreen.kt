@@ -116,10 +116,12 @@ fun FriendsScreen(
     currentUserId: String? = null,
     onRequestsCountChanged: (Int) -> Unit = {},
     feedRepository: FeedRepository? = null,
+    onOpenAuth: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val isSignedIn = !currentUserId.isNullOrBlank()
 
     var friends by remember { mutableStateOf<List<FriendSummary>>(emptyList()) }
     var requests by remember { mutableStateOf<List<FriendRequestItem>>(emptyList()) }
@@ -212,7 +214,16 @@ fun FriendsScreen(
         }
     }
 
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(isSignedIn) {
+        if (isSignedIn) {
+            load()
+        } else {
+            friends = emptyList()
+            requests = emptyList()
+            feedByUser = emptyMap()
+            onRequestsCountChanged(0)
+        }
+    }
 
     LaunchedEffect(searchQuery) {
         val q = searchQuery.trim()
@@ -279,42 +290,99 @@ fun FriendsScreen(
         topBar = {
             UndertoneHeader(
                 title = "Friends",
-                subtitle = headerSubtitle,
-                isLive = liveCount > 0,
+                subtitle = if (isSignedIn) headerSubtitle else "sign in to connect",
+                isLive = isSignedIn && liveCount > 0,
                 showBottomDivider = false,
                 actions = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .padding(end = UndertoneSpacing.Xs)
-                            .heightIn(min = 36.dp)
-                            .clip(CircleShape)
-                            .background(UndertoneAccentMuted)
-                            .clickable { openInviteModal(InviteModalTab.SEND) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.QrCode2,
-                            contentDescription = null,
-                            tint = UndertonePrimary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(
-                            text = "Invite",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                color = UndertonePrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                letterSpacing = 0.2.sp,
-                            ),
-                            maxLines = 1,
-                        )
+                    if (isSignedIn) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .padding(end = UndertoneSpacing.Xs)
+                                .heightIn(min = 36.dp)
+                                .clip(CircleShape)
+                                .background(UndertoneAccentMuted)
+                                .clickable { openInviteModal(InviteModalTab.SEND) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCode2,
+                                contentDescription = null,
+                                tint = UndertonePrimary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "Invite",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    color = UndertonePrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    letterSpacing = 0.2.sp,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 },
             )
         },
     ) { padding ->
+        if (!isSignedIn) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(UndertoneBg)
+                    .padding(padding)
+                    .padding(
+                        start = UndertoneSpacing.ScreenHorizontal,
+                        end = UndertoneSpacing.ScreenHorizontal,
+                        top = UndertoneSpacing.Xs,
+                    ),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(UndertoneSurface)
+                        .padding(20.dp),
+                ) {
+                    Text(
+                        text = "CIRCLE",
+                        style = UndertoneLabelStyle.copy(color = UndertonePrimary),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Build your listening circle",
+                        style = MaterialTheme.typography.titleLarge.copy(color = UndertoneTextPrimary),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Create an account or sign in to add friends by @username, share QR invite links, and see when someone is listening live.",
+                        style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                            .background(UndertonePrimary)
+                            .clickable(onClick = onOpenAuth)
+                            .padding(vertical = 12.dp),
+                    ) {
+                        Text(
+                            text = "Sign in or create account",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                color = UndertoneOnPrimary,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        )
+                    }
+                }
+            }
+            return@Scaffold
+        }
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {

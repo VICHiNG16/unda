@@ -5,7 +5,6 @@ import { mapAuthError, supabase } from '../lib/supabase';
 
 interface SettingsViewProps {
   currentUser: UserProfile | null;
-  isDemo: boolean;
   isBackendConfigured: boolean;
   preferredPlatform: StreamingPlatformId;
   onPreferredPlatformChange: (p: StreamingPlatformId) => void;
@@ -15,7 +14,6 @@ interface SettingsViewProps {
   onSignOut: () => Promise<void>;
   onDeleteAccount: () => Promise<void>;
   onOpenAuth: () => void;
-  onToggleDemo: (enabled: boolean) => void;
   onNotify: (text: string, isError?: boolean) => void;
 }
 
@@ -24,7 +22,6 @@ const RETENTION_CHOICES = [14, 30, 90] as const;
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   currentUser,
-  isDemo,
   isBackendConfigured,
   preferredPlatform,
   onPreferredPlatformChange,
@@ -34,7 +31,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSignOut,
   onDeleteAccount,
   onOpenAuth,
-  onToggleDemo,
   onNotify,
 }) => {
   const [displayName, setDisplayName] = useState(currentUser?.displayName ?? '');
@@ -75,7 +71,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return;
     }
     const sb = supabase;
-    if (!sb || isDemo) {
+    if (!sb) {
       setUserAvail('ok');
       return;
     }
@@ -85,7 +81,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setUserAvail(data ? 'ok' : 'taken');
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [trimmedUser, currentUser, isDemo]);
+  }, [trimmedUser, currentUser]);
 
   const now = Date.now();
   const ghostUntil = currentUser?.ghostUntilEpochMs ?? null;
@@ -109,12 +105,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }
 
-  const isRealSignedIn = Boolean(currentUser && !isDemo);
+  const isRealSignedIn = Boolean(currentUser);
 
   return (
     <>
       <header className="top-bar">
-        <h1>Settings</h1>
+        <div>
+          <h1>Settings</h1>
+          {!isRealSignedIn && <div className="top-bar-sub muted">on this device</div>}
+        </div>
       </header>
 
       <main className="content" style={{ gap: 18 }}>
@@ -204,16 +203,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             ) : (
               <div className="setting-row-col">
-                <div className="col" style={{ gap: 2 }}>
-                  <span className="small semibold">
-                    {isBackendConfigured ? 'Demo mode active' : 'Server not configured'}
+                <div className="col" style={{ gap: 4 }}>
+                  <span className="small bold">
+                    {isBackendConfigured ? 'Sign in to Unda' : 'Server not configured'}
                   </span>
-                  <span className="tiny muted">
-                    Sign in with a real account to sync your profile and friends.
+                  <span className="tiny muted" style={{ lineHeight: 1.5 }}>
+                    Your listening archive is saved privately on this device. Sign in to add friends, share live tracks, and sync across devices.
                   </span>
                 </div>
                 <button type="button" className="btn btn-primary btn-full" onClick={onOpenAuth}>
-                  Sign in / Create account
+                  Sign in or create account
                 </button>
               </div>
             )}
@@ -223,66 +222,70 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* PRESENCE & PRIVACY */}
         <section className="setting-group">
           <div className="setting-group-header">
-            <span className="setting-group-title">PRESENCE & PRIVACY</span>
+            <span className="setting-group-title">{isRealSignedIn ? 'PRESENCE & PRIVACY' : 'ARCHIVE'}</span>
           </div>
           <div className="setting-card">
-            <div className="setting-row">
-              <div className="col">
-                <span className="small semibold">Live sharing</span>
-                <span className="tiny muted">Visible only to friends in your circle</span>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={Boolean(currentUser?.sharing ?? true)}
-                aria-label="Live sharing"
-                className={`switch ${(currentUser?.sharing ?? true) ? 'on' : ''}`}
-                onClick={() => onUpdatePrivacy({ sharing: !(currentUser?.sharing ?? true) })}
-              />
-            </div>
+            {isRealSignedIn && (
+              <>
+                <div className="setting-row">
+                  <div className="col">
+                    <span className="small semibold">Live sharing</span>
+                    <span className="tiny muted">Visible only to friends in your circle</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(currentUser?.sharing ?? true)}
+                    aria-label="Live sharing"
+                    className={`switch ${(currentUser?.sharing ?? true) ? 'on' : ''}`}
+                    onClick={() => onUpdatePrivacy({ sharing: !(currentUser?.sharing ?? true) })}
+                  />
+                </div>
 
-            <div className="setting-row-col">
-              <div className="row-between">
-                <span className="small semibold">Incognito</span>
-                <span
-                  className="mono-meta"
-                  style={{ color: ghostActive ? 'var(--warning)' : 'var(--text-tertiary)' }}
-                >
-                  {ghostActive && ghostUntil
-                    ? `until ${new Date(ghostUntil).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}`
-                    : 'off'}
-                </span>
-              </div>
-              <div className="segmented" role="tablist" aria-label="Incognito duration">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={ghostMode === 'off'}
-                  className={ghostMode === 'off' ? 'active' : ''}
-                  onClick={() => onUpdatePrivacy({ ghostUntilEpochMs: null })}
-                >
-                  Off
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={ghostMode === '1h'}
-                  className={ghostMode === '1h' ? 'active' : ''}
-                  onClick={() => onUpdatePrivacy({ ghostUntilEpochMs: Date.now() + 3_600_000 })}
-                >
-                  1h
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={ghostMode === '8h'}
-                  className={ghostMode === '8h' ? 'active' : ''}
-                  onClick={() => onUpdatePrivacy({ ghostUntilEpochMs: Date.now() + 8 * 3_600_000 })}
-                >
-                  8h
-                </button>
-              </div>
-            </div>
+                <div className="setting-row-col">
+                  <div className="row-between">
+                    <span className="small semibold">Incognito</span>
+                    <span
+                      className="mono-meta"
+                      style={{ color: ghostActive ? 'var(--warning)' : 'var(--text-tertiary)' }}
+                    >
+                      {ghostActive && ghostUntil
+                        ? `until ${new Date(ghostUntil).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}`
+                        : 'off'}
+                    </span>
+                  </div>
+                  <div className="segmented" role="tablist" aria-label="Incognito duration">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={ghostMode === 'off'}
+                      className={ghostMode === 'off' ? 'active' : ''}
+                      onClick={() => onUpdatePrivacy({ ghostUntilEpochMs: null })}
+                    >
+                      Off
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={ghostMode === '1h'}
+                      className={ghostMode === '1h' ? 'active' : ''}
+                      onClick={() => onUpdatePrivacy({ ghostUntilEpochMs: Date.now() + 3_600_000 })}
+                    >
+                      1h
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={ghostMode === '8h'}
+                      className={ghostMode === '8h' ? 'active' : ''}
+                      onClick={() => onUpdatePrivacy({ ghostUntilEpochMs: Date.now() + 8 * 3_600_000 })}
+                    >
+                      8h
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
 
             <div className="setting-row-col">
               <div className="row-between">
@@ -322,24 +325,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <span className="badge">WEB</span>
             </div>
-
-            {/* Hide demo switch when signed into a real account */}
-            {isBackendConfigured && !isRealSignedIn && (
-              <div className="setting-row">
-                <div className="col">
-                  <span className="small semibold">Local demo mode</span>
-                  <span className="tiny muted">Simulated friends with live Deezer previews</span>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={isDemo}
-                  aria-label="Local demo mode"
-                  className={`switch ${isDemo ? 'on' : ''}`}
-                  onClick={() => onToggleDemo(!isDemo)}
-                />
-              </div>
-            )}
           </div>
         </section>
 

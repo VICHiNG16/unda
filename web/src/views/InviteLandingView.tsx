@@ -6,7 +6,6 @@ import { mapAuthError, supabase } from '../lib/supabase';
 interface InviteLandingViewProps {
   code: string;
   isAuthenticated: boolean;
-  isDemo: boolean;
   onDismiss: () => void;
   onGoToAuth: () => void;
   onAccepted: () => void;
@@ -15,7 +14,6 @@ interface InviteLandingViewProps {
 export const InviteLandingView: React.FC<InviteLandingViewProps> = ({
   code,
   isAuthenticated,
-  isDemo,
   onDismiss,
   onGoToAuth,
   onAccepted,
@@ -24,11 +22,7 @@ export const InviteLandingView: React.FC<InviteLandingViewProps> = ({
   const [status, setStatus] = useState<{ text: string; isError: boolean } | null>(null);
 
   async function acceptInvite() {
-    if (isDemo || !supabase) {
-      setStatus({ text: `Demo invite "${code}" accepted.`, isError: false });
-      window.setTimeout(onAccepted, 900);
-      return;
-    }
+    if (!supabase) return;
     setBusy(true);
     setStatus(null);
     try {
@@ -82,7 +76,7 @@ export const InviteLandingView: React.FC<InviteLandingViewProps> = ({
         )}
 
         <div className="col" style={{ gap: 8, width: '100%' }}>
-          {isAuthenticated || isDemo ? (
+          {isAuthenticated ? (
             <button type="button" className="btn btn-primary btn-full" disabled={busy} onClick={acceptInvite}>
               {busy ? <Loader2 size={15} className="spin" /> : <UserPlus size={15} />}
               Accept invite

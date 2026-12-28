@@ -115,6 +115,7 @@ fun OnboardingScreen(
     onBack: (() -> Unit)? = null,
     externalAuthError: String? = null,
     onConsumeExternalAuthError: () -> Unit = {},
+    onContinueWithoutAccount: () -> Unit = onComplete,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -337,7 +338,7 @@ fun OnboardingScreen(
                         )
 
                         Text(
-                            text = "Explore Demo Mode",
+                            text = "Continue without an account",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 color = UndertoneTextSecondary,
                                 fontWeight = FontWeight.Medium,
@@ -346,10 +347,10 @@ fun OnboardingScreen(
                                 .align(Alignment.CenterHorizontally)
                                 .clickable {
                                     scope.launch {
-                                        settingsRepository.setDemoModeEnabled(true)
+                                        settingsRepository.setDemoModeEnabled(false)
                                         if (hasAccess) {
                                             settingsRepository.setOnboardingCompleted(true)
-                                            onComplete()
+                                            onContinueWithoutAccount()
                                         } else {
                                             step = 2
                                         }
@@ -364,13 +365,13 @@ fun OnboardingScreen(
                         )
 
                         SecondaryActionButton(
-                            label = "Explore Demo Mode",
+                            label = "Continue without an account",
                             onClick = {
                                 scope.launch {
-                                    settingsRepository.setDemoModeEnabled(true)
+                                    settingsRepository.setDemoModeEnabled(false)
                                     if (hasAccess) {
                                         settingsRepository.setOnboardingCompleted(true)
-                                        onComplete()
+                                        onContinueWithoutAccount()
                                     } else {
                                         step = 2
                                     }
@@ -395,7 +396,7 @@ fun OnboardingScreen(
                                 style = UndertoneLabelStyle.copy(color = UndertoneWarning),
                             )
                             Text(
-                                text = "Sync configuration is not present in this build. You can continue locally in Demo Mode.",
+                                text = "Sync configuration is not present in this build. You can keep using Unda locally on this device.",
                                 style = MaterialTheme.typography.bodyMedium.copy(color = UndertoneTextSecondary),
                             )
                         }
@@ -799,7 +800,7 @@ fun OnboardingScreen(
 
                         if (!startAtAuth) {
                             Text(
-                                text = "Explore Demo Mode",
+                                text = "Continue without an account",
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     color = UndertoneTextSecondary,
                                     fontWeight = FontWeight.Medium,
@@ -808,9 +809,13 @@ fun OnboardingScreen(
                                     .align(Alignment.CenterHorizontally)
                                     .clickable {
                                         scope.launch {
-                                            settingsRepository.setDemoModeEnabled(true)
-                                            settingsRepository.setOnboardingCompleted(true)
-                                            onComplete()
+                                            settingsRepository.setDemoModeEnabled(false)
+                                            if (hasAccess) {
+                                                settingsRepository.setOnboardingCompleted(true)
+                                                onContinueWithoutAccount()
+                                            } else {
+                                                step = 2
+                                            }
                                         }
                                     }
                                     .padding(vertical = 8.dp),
@@ -875,7 +880,7 @@ fun OnboardingScreen(
                             .clickable {
                                 scope.launch {
                                     settingsRepository.setOnboardingCompleted(true)
-                                    onComplete()
+                                    if (currentUser == null) onContinueWithoutAccount() else onComplete()
                                 }
                             }
                             .padding(vertical = 8.dp),
@@ -957,7 +962,7 @@ fun OnboardingScreen(
                         onClick = {
                             scope.launch {
                                 settingsRepository.setOnboardingCompleted(true)
-                                onComplete()
+                                if (currentUser == null) onContinueWithoutAccount() else onComplete()
                             }
                         },
                     )

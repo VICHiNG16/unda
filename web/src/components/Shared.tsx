@@ -221,7 +221,6 @@ export const TrackFeedCard: React.FC<{
   previewState: PreviewState;
   preferredPlatform: StreamingPlatformId;
   nowMs: number;
-  isDemo: boolean;
   isOwnCard?: boolean;
   onTogglePreview: () => void;
   onUserClick?: () => void;
@@ -233,7 +232,6 @@ export const TrackFeedCard: React.FC<{
   previewState,
   preferredPlatform,
   nowMs,
-  isDemo,
   isOwnCard = false,
   onTogglePreview,
   onUserClick,
@@ -257,7 +255,7 @@ export const TrackFeedCard: React.FC<{
   const totalReactions = item.reactions.reduce((sum, r) => sum + r.count, 0);
   const reactedByMe = item.reactions.some((r) => r.reactedByMe);
   const senderNames = Array.from(new Set(item.reactions.flatMap((r) => r.senders)));
-  const canReport = Boolean(onReportWrongMatch && !isDemo && isTrackResolved(item.track));
+  const canReport = Boolean(onReportWrongMatch && isTrackResolved(item.track));
 
   return (
     <article

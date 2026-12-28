@@ -8,6 +8,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "pending_now_playing")
@@ -35,6 +37,21 @@ data class PendingListenEntity(
     val durationMs: Long?,
     val playedMs: Long,
     val attempts: Int = 0,
+)
+
+@Entity(tableName = "local_listens")
+data class LocalListenEntity(
+    @PrimaryKey val playedAtEpochMs: Long,
+    val pkg: String,
+    val sourceApp: String,
+    val title: String,
+    val artist: String,
+    val album: String? = null,
+    val coverUrl: String? = null,
+    val durationMs: Long? = null,
+    val playedMs: Long,
+    val itunesId: Long? = null,
+    val itunesTrackUrl: String? = null,
 )
 
 @Entity(tableName = "cached_feed")
@@ -93,6 +110,27 @@ interface OutboxDao {
 }
 
 @Dao
+interface LocalListenDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(entity: LocalListenEntity)
+
+    @Query("SELECT * FROM local_listens WHERE playedAtEpochMs >= :sinceEpochMs ORDER BY playedAtEpochMs DESC LIMIT :limit")
+    suspend fun getRecent(sinceEpochMs: Long, limit: Int = 300): List<LocalListenEntity>
+
+    @Query("SELECT * FROM local_listens ORDER BY playedAtEpochMs DESC")
+    suspend fun getAll(): List<LocalListenEntity>
+
+    @Query("UPDATE local_listens SET album = :album, coverUrl = :coverUrl, itunesId = :itunesId, itunesTrackUrl = :itunesTrackUrl WHERE playedAtEpochMs = :playedAtEpochMs")
+    suspend fun updateArtwork(
+        playedAtEpochMs: Long,
+        album: String?,
+        coverUrl: String?,
+        itunesId: Long?,
+        itunesTrackUrl: String?,
+    )
+}
+
+@Dao
 interface FeedCacheDao {
     @Query("SELECT * FROM cached_feed ORDER BY updatedAtEpochMs DESC")
     suspend fun getAll(): List<CachedFeedEntity>
@@ -116,18 +154,49 @@ interface PackageOverrideDao {
     suspend fun delete(packageName: String)
 }
 
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS local_listens (
+                playedAtEpochMs INTEGER NOT NULL PRIMARY KEY,
+                pkg TEXT NOT NULL,
+                sourceApp TEXT NOT NULL,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                album TEXT,
+                coverUrl TEXT,
+                durationMs INTEGER,
+                playedMs INTEGER NOT NULL,
+                itunesId INTEGER,
+                itunesTrackUrl TEXT
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            INSERT OR IGNORE INTO local_listens (playedAtEpochMs, pkg, sourceApp, title, artist, album, coverUrl, durationMs, playedMs, itunesId, itunesTrackUrl)
+            SELECT playedAtEpochMs, pkg, sourceApp, title, artist, NULL, NULL, durationMs, playedMs, NULL, NULL
+            FROM pending_listens
+            """.trimIndent(),
+        )
+    }
+}
+
 @Database(
     entities = [
         PendingNowPlayingEntity::class,
         PendingListenEntity::class,
+        LocalListenEntity::class,
         CachedFeedEntity::class,
         PackageOverrideEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class UndertoneDatabase : RoomDatabase() {
     abstract fun outboxDao(): OutboxDao
+    abstract fun localListenDao(): LocalListenDao
     abstract fun feedCacheDao(): FeedCacheDao
     abstract fun packageOverrideDao(): PackageOverrideDao
 }

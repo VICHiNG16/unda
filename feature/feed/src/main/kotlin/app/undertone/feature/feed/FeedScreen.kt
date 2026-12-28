@@ -150,6 +150,7 @@ fun FeedScreen(
     hasNotificationAccess: Boolean = true,
     onOpenNotificationSettings: () -> Unit = {},
     onOpenFriends: () -> Unit = {},
+    isSignedIn: Boolean = true,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -158,7 +159,6 @@ fun FeedScreen(
     val privacy by settingsRepository.privacySettings.collectAsState(initial = UserPrivacySettings())
 
     var items by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
-    var isDemo by remember { mutableStateOf(false) }
     var lastServerNow by remember { mutableLongStateOf(0L) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
@@ -172,6 +172,12 @@ fun FeedScreen(
     var reportNote by remember { mutableStateOf("") }
 
     suspend fun refresh(full: Boolean) {
+        if (!isSignedIn) {
+            items = emptyList()
+            errorMessage = null
+            isRefreshing = false
+            return
+        }
         val result = if (full || lastServerNow == 0L) {
             feedRepository.getFeed()
         } else {
@@ -180,7 +186,6 @@ fun FeedScreen(
         result
             .onSuccess { page ->
                 items = page.items
-                isDemo = page.isDemo
                 lastServerNow = page.serverNowEpochMs
                 errorMessage = null
             }
@@ -188,7 +193,13 @@ fun FeedScreen(
         isRefreshing = false
     }
 
-    LaunchedEffect(lifecycle) {
+    LaunchedEffect(lifecycle, isSignedIn) {
+        if (!isSignedIn) {
+            items = emptyList()
+            errorMessage = null
+            isRefreshing = false
+            return@LaunchedEffect
+        }
         feedRepository.getRemoteConfig().onSuccess { remoteConfig = it }
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             refresh(full = true)
@@ -278,7 +289,7 @@ fun FeedScreen(
     }
 
     val headerSubtitle = when {
-        isDemo -> "demo preview"
+        !isSignedIn -> "on this device"
         liveItems.isNotEmpty() -> "${liveItems.size} live"
         items.size == 1 -> "1 friend in circle"
         items.isNotEmpty() -> "${items.size} friends in circle"
@@ -295,13 +306,14 @@ fun FeedScreen(
         topBar = {
             OndaFeedHeader(
                 subtitle = headerSubtitle,
-                isLive = !isDemo && liveItems.isNotEmpty(),
-                showStatusDot = isDemo || liveItems.isNotEmpty(),
-                statusColor = if (isDemo) UndertoneWarning else UndertonePrimary,
-                showAccountPill = isDemo && isBackendConfigured,
+                isLive = isSignedIn && liveItems.isNotEmpty(),
+                showStatusDot = isSignedIn && liveItems.isNotEmpty(),
+                statusColor = UndertonePrimary,
+                showSignInPill = !isSignedIn,
                 onConnectAccount = onConnectAccount,
-                ghostUntilLabel = if (isGhostActive && isFocusMode) ghostUntilLabel else null,
+                ghostUntilLabel = if (isSignedIn && isGhostActive && isFocusMode) ghostUntilLabel else null,
                 onStopGhost = { scope.launch { settingsRepository.setGhostUntil(null) } },
+                showControls = isSignedIn,
                 isFocusMode = isFocusMode,
                 onToggleMode = {
                     viewMode = if (isFocusMode) "flux" else "focus"
@@ -320,7 +332,38 @@ fun FeedScreen(
                 .background(UndertoneBg)
                 .padding(padding),
         ) {
-            PullToRefreshBox(
+            if (!isSignedIn) {
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = UndertoneSpacing.ScreenHorizontal,
+                        end = UndertoneSpacing.ScreenHorizontal,
+                        top = UndertoneSpacing.Xs,
+                        bottom = listBottomPadding,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(UndertoneSpacing.Sm),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (!hasNotificationAccess) {
+                        item(key = "notification_access_banner") {
+                            NotificationOffBanner(onEnable = onOpenNotificationSettings)
+                        }
+                    }
+
+                    unknownPackages.firstOrNull()?.let { unknownPkg ->
+                        item(key = "unknown_$unknownPkg") {
+                            UnknownPackageCard(
+                                packageName = unknownPkg,
+                                onClassify = { allowed -> onClassifyUnknownPackage(unknownPkg, allowed) },
+                            )
+                        }
+                    }
+
+                    item(key = "signed_out_feed_card") {
+                        SignedOutFeedCard(onSignIn = onConnectAccount)
+                    }
+                }
+            } else {
+                PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = {
                     isRefreshing = true
@@ -371,7 +414,7 @@ fun FeedScreen(
                                 }
                             },
                             onOpenProfile = { onOpenProfile(focusedItem.userId) },
-                            onReportWrongMatch = if (!isDemo && focusedItem.track.isResolved) {
+                            onReportWrongMatch = if (focusedItem.track.isResolved) {
                                 { reportNote = ""; reportTarget = focusedItem }
                             } else {
                                 null
@@ -518,7 +561,6 @@ fun FeedScreen(
                                         onUserClick = { onOpenProfile(item.userId) },
                                         onReportWrongMatch = { reportNote = ""; reportTarget = item },
                                         nowEpochMs = nowMs,
-                                        isDemo = isDemo,
                                         onToggleVibe = { emoji -> toggleVibeOptimistic(item, emoji) },
                                     )
                                 }
@@ -551,7 +593,6 @@ fun FeedScreen(
                                         onUserClick = { onOpenProfile(item.userId) },
                                         onReportWrongMatch = { reportNote = ""; reportTarget = item },
                                         nowEpochMs = nowMs,
-                                        isDemo = isDemo,
                                         onToggleVibe = { emoji -> toggleVibeOptimistic(item, emoji) },
                                     )
                                 }
@@ -580,7 +621,6 @@ fun FeedScreen(
                                         onUserClick = { onOpenProfile(item.userId) },
                                         onReportWrongMatch = { reportNote = ""; reportTarget = item },
                                         nowEpochMs = nowMs,
-                                        isDemo = isDemo,
                                         onToggleVibe = { emoji -> toggleVibeOptimistic(item, emoji) },
                                     )
                                 }
@@ -594,6 +634,7 @@ fun FeedScreen(
                         }
                     }
                 }
+            }
             }
 
             if (showMiniPlayer) {
@@ -704,10 +745,11 @@ private fun OndaFeedHeader(
     isLive: Boolean,
     showStatusDot: Boolean,
     statusColor: Color,
-    showAccountPill: Boolean,
+    showSignInPill: Boolean,
     onConnectAccount: () -> Unit,
     ghostUntilLabel: String?,
     onStopGhost: () -> Unit,
+    showControls: Boolean,
     isFocusMode: Boolean,
     onToggleMode: () -> Unit,
     isRefreshing: Boolean,
@@ -790,17 +832,17 @@ private fun OndaFeedHeader(
                 }
             }
 
-            if (showAccountPill) {
+            if (showSignInPill) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .clip(RoundedCornerShape(UndertoneRadius.Pill))
                         .background(UndertoneAccentMuted)
                         .clickable(onClick = onConnectAccount)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
                 ) {
                     Text(
-                        text = "Account",
+                        text = "Sign in",
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = UndertonePrimary,
                             fontWeight = FontWeight.Medium,
@@ -809,21 +851,23 @@ private fun OndaFeedHeader(
                 }
             }
 
-            UndertoneCircleIconButton(
-                onClick = onToggleMode,
-                icon = if (isFocusMode) Icons.Rounded.ViewAgenda else Icons.Rounded.Album,
-                contentDescription = if (isFocusMode) "Flux view" else "Focus view",
-                containerColor = if (isFocusMode) UndertoneAccentMuted else UndertoneSurface,
-                borderColor = Color.Transparent,
-                tint = if (isFocusMode) UndertonePrimary else UndertoneTextSecondary,
-            )
+            if (showControls) {
+                UndertoneCircleIconButton(
+                    onClick = onToggleMode,
+                    icon = if (isFocusMode) Icons.Rounded.ViewAgenda else Icons.Rounded.Album,
+                    contentDescription = if (isFocusMode) "Flux view" else "Focus view",
+                    containerColor = if (isFocusMode) UndertoneAccentMuted else UndertoneSurface,
+                    borderColor = Color.Transparent,
+                    tint = if (isFocusMode) UndertonePrimary else UndertoneTextSecondary,
+                )
 
-            UndertoneCircleIconButton(
-                onClick = onRefresh,
-                icon = Icons.Rounded.Refresh,
-                contentDescription = "Refresh",
-                tint = if (isRefreshing) UndertonePrimary else UndertoneTextSecondary,
-            )
+                UndertoneCircleIconButton(
+                    onClick = onRefresh,
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh",
+                    tint = if (isRefreshing) UndertonePrimary else UndertoneTextSecondary,
+                )
+            }
         }
     }
 }
@@ -1707,6 +1751,52 @@ private fun EmptyLiveCard(onShowAll: () -> Unit) {
                 text = "Show all",
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = UndertoneTextPrimary,
+                    fontWeight = FontWeight.Medium,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SignedOutFeedCard(onSignIn: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(UndertoneSurface)
+            .padding(20.dp),
+    ) {
+        LiveSignalBars(
+            color = UndertonePrimary,
+            isAnimating = false,
+            barCount = 3,
+            height = 14.dp,
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "See what your friends are playing",
+            style = MaterialTheme.typography.titleLarge.copy(color = UndertoneTextPrimary),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Sign in to follow your circle across Spotify, YouTube Music, Apple Music, or Deezer and hear 30-second previews. Your own tracks are already tracked privately in Profile.",
+            style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+        )
+        Spacer(Modifier.height(16.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                .background(UndertonePrimary)
+                .clickable(onClick = onSignIn)
+                .padding(vertical = 12.dp),
+        ) {
+            Text(
+                text = "Sign in or create account",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    color = UndertoneOnPrimary,
                     fontWeight = FontWeight.Medium,
                 ),
             )

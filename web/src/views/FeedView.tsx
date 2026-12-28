@@ -20,14 +20,13 @@ import { PreviewState } from '../lib/previewPlayer';
 
 interface FeedViewProps {
   items: FeedItem[];
-  isDemo: boolean;
+  isSignedIn: boolean;
   isLoading: boolean;
   error: string | null;
   nowMs: number;
   preferredPlatform: StreamingPlatformId;
   previewState: PreviewState;
   currentUser: UserProfile | null;
-  isBackendConfigured: boolean;
   onRefresh: () => void;
   onTogglePreview: (key: string, item: FeedItem) => void;
   onOpenProfile: (userId: string) => void;
@@ -53,14 +52,13 @@ function shortAgeLabel(item: FeedItem, nowMs: number): string {
 
 export const FeedView: React.FC<FeedViewProps> = ({
   items,
-  isDemo,
+  isSignedIn,
   isLoading,
   error,
   nowMs,
   preferredPlatform,
   previewState,
   currentUser,
-  isBackendConfigured,
   onRefresh,
   onTogglePreview,
   onOpenProfile,
@@ -81,7 +79,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
   const pausedItems = items.filter((x) => x.displayStatus === 'PAUSED');
   const recentItems = items.filter((x) => x.displayStatus === 'RECENT');
   const ghostUntil = currentUser?.ghostUntilEpochMs ?? null;
-  const ghostActive = Boolean(ghostUntil && ghostUntil > nowMs);
+  const ghostActive = Boolean(isSignedIn && ghostUntil && ghostUntil > nowMs);
   const ghostTimeLabel = ghostUntil
     ? new Date(ghostUntil).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
     : '';
@@ -103,17 +101,47 @@ export const FeedView: React.FC<FeedViewProps> = ({
   const shownPaused = filter === 'live' ? [] : pausedItems;
   const shownRecent = filter === 'live' ? [] : recentItems;
 
+  if (!isSignedIn) {
+    return (
+      <>
+        <header className="top-bar">
+          <div>
+            <h1 className="brand-heading">unda</h1>
+            <div className="top-bar-sub muted">on this device</div>
+          </div>
+          <div className="top-actions">
+            <button type="button" className="btn btn-sage-soft btn-sm" onClick={onOpenAuth}>
+              Sign in
+            </button>
+          </div>
+        </header>
+
+        <main className="content">
+          <div className="card" style={{ padding: 22, gap: 12 }}>
+            <LiveSignalBars animating={false} color="var(--primary)" height={12} />
+            <div className="col" style={{ gap: 6 }}>
+              <h2 className="modal-title" style={{ fontSize: 19 }}>
+                See what your friends are playing
+              </h2>
+              <p className="small muted" style={{ margin: 0, lineHeight: 1.55 }}>
+                Sign in to follow your circle across Spotify, YouTube Music, Apple Music, or Deezer and hear 30-second previews. Your own tracks are already tracked privately in Profile.
+              </p>
+            </div>
+            <button type="button" className="btn btn-primary btn-full" onClick={onOpenAuth}>
+              Sign in or create account
+            </button>
+          </div>
+        </main>
+      </>
+    );
+  }
+
   return (
     <>
       <header className="top-bar">
         <div>
           <h1 className="brand-heading">unda</h1>
-          {isDemo ? (
-            <div className="top-bar-sub muted">
-              <span className="status-dot warn" />
-              demo preview
-            </div>
-          ) : liveItems.length > 0 ? (
+          {liveItems.length > 0 ? (
             <div className="top-bar-sub">
               <span className="status-dot" />
               <span className="tnum">{liveItems.length}</span> live
@@ -125,11 +153,6 @@ export const FeedView: React.FC<FeedViewProps> = ({
           )}
         </div>
         <div className="top-actions">
-          {isDemo && isBackendConfigured && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenAuth}>
-              Account
-            </button>
-          )}
           {items.length > 0 && (
             <button
               type="button"
@@ -392,7 +415,6 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       previewState={previewState}
                       preferredPlatform={preferredPlatform}
                       nowMs={nowMs}
-                      isDemo={isDemo}
                       onTogglePreview={() => onTogglePreview(key, item)}
                       onUserClick={() => onOpenProfile(item.userId)}
                       onToggleVibe={(emoji) => onToggleVibe(item, emoji)}
@@ -418,7 +440,6 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       previewState={previewState}
                       preferredPlatform={preferredPlatform}
                       nowMs={nowMs}
-                      isDemo={isDemo}
                       onTogglePreview={() => onTogglePreview(key, item)}
                       onUserClick={() => onOpenProfile(item.userId)}
                       onToggleVibe={(emoji) => onToggleVibe(item, emoji)}
@@ -444,7 +465,6 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       previewState={previewState}
                       preferredPlatform={preferredPlatform}
                       nowMs={nowMs}
-                      isDemo={isDemo}
                       onTogglePreview={() => onTogglePreview(key, item)}
                       onUserClick={() => onOpenProfile(item.userId)}
                       onToggleVibe={(emoji) => onToggleVibe(item, emoji)}

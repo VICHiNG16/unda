@@ -27,12 +27,13 @@ interface ProfileViewProps {
   detail: UserProfileDetail;
   viewerDetail: UserProfileDetail | null;
   isOwnProfile: boolean;
-  isDemo: boolean;
+  isSignedIn: boolean;
   nowMs: number;
   preferredPlatform: StreamingPlatformId;
   previewState: PreviewState;
   currentUser: UserProfile | null;
   onBack?: () => void;
+  onOpenAuth?: () => void;
   onRefresh?: () => void;
   onReactivateVisibility?: () => Promise<void>;
   onTogglePreview: (key: string, track: UserProfileDetail['recentListens'][number]['track']) => void;
@@ -46,12 +47,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   detail,
   viewerDetail,
   isOwnProfile,
-  isDemo,
+  isSignedIn,
   nowMs,
   preferredPlatform,
   previewState,
   currentUser,
   onBack,
+  onOpenAuth,
   onRefresh,
   onReactivateVisibility,
   onTogglePreview,
@@ -70,8 +72,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [pubBusy, setPubBusy] = useState(false);
 
   const ghostUntil = currentUser?.ghostUntilEpochMs ?? null;
-  const ghostActive = Boolean(isOwnProfile && ghostUntil && ghostUntil > nowMs);
-  const isInvisible = Boolean(isOwnProfile && currentUser && (!currentUser.sharing || ghostActive));
+  const ghostActive = Boolean(isOwnProfile && isSignedIn && ghostUntil && ghostUntil > nowMs);
+  const isInvisible = Boolean(isOwnProfile && isSignedIn && currentUser && (!currentUser.sharing || ghostActive));
 
   const stats = detail.stats;
   const maxArtist = Math.max(1, ...detail.topArtistsThisWeek.map((a) => a.plays));
@@ -141,7 +143,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <h1 className="truncate">
               {isOwnProfile ? 'Profile' : detail.profile.displayName || detail.profile.username}
             </h1>
-            {isInvisible ? (
+            {!isSignedIn && isOwnProfile ? (
+              <div className="top-bar-sub muted">on this device</div>
+            ) : isInvisible ? (
               <div className="top-bar-sub warn">
                 <span className="status-dot warn" />
                 {ghostActive && ghostUntil
@@ -157,9 +161,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
         <div className="top-actions">
-          <button type="button" className="icon-btn bordered" onClick={shareProfile} aria-label="Share profile">
-            <Share2 size={15} />
-          </button>
+          {(!isOwnProfile || isSignedIn) && (
+            <button type="button" className="icon-btn bordered" onClick={shareProfile} aria-label="Share profile">
+              <Share2 size={15} />
+            </button>
+          )}
           {isOwnProfile && onRefresh && (
             <button type="button" className="icon-btn bordered" onClick={onRefresh} aria-label="Refresh profile">
               <RefreshCw size={15} />
@@ -203,21 +209,33 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="profile-hero">
           <div className="row" style={{ gap: 14 }}>
             <div className="avatar lg">
-              {(detail.profile.displayName || detail.profile.username).slice(0, 1).toUpperCase()}
+              {(isOwnProfile && !isSignedIn
+                ? 'Y'
+                : (detail.profile.displayName || detail.profile.username).slice(0, 1)
+              ).toUpperCase()}
             </div>
             <div className="col flex-1" style={{ gap: 3 }}>
               <div className="row" style={{ gap: 8 }}>
                 <span style={{ fontSize: 19, fontWeight: 500, letterSpacing: '-0.02em' }} className="truncate">
-                  {detail.profile.displayName || detail.profile.username}
+                  {isOwnProfile && !isSignedIn
+                    ? 'Your listening'
+                    : detail.profile.displayName || detail.profile.username}
                 </span>
                 <span className={`badge ${isOwnProfile ? 'accent' : ''}`}>
-                  {isOwnProfile ? 'YOU' : detail.isFriend ? 'FRIEND' : 'PROFILE'}
+                  {isOwnProfile ? (isSignedIn ? 'YOU' : 'LOCAL') : detail.isFriend ? 'FRIEND' : 'PROFILE'}
                 </span>
               </div>
               <span className="mono-meta muted">
-                @{detail.profile.username} · {detail.profile.historyDays}D ARCHIVE
+                {isOwnProfile && !isSignedIn
+                  ? `ON THIS DEVICE · ${detail.profile.historyDays}D ARCHIVE`
+                  : `@${detail.profile.username} · ${detail.profile.historyDays}D ARCHIVE`}
               </span>
             </div>
+            {isOwnProfile && !isSignedIn && onOpenAuth && (
+              <button type="button" className="btn btn-sage-soft btn-sm" onClick={onOpenAuth}>
+                Sign in
+              </button>
+            )}
           </div>
 
           {isInvisible ? (
@@ -238,10 +256,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </button>
               )}
             </div>
-          ) : isOwnProfile && !isDemo && onPublishManual ? (
+          ) : isOwnProfile && onPublishManual ? (
             <div className="profile-status-pill">
               <span className="mono-meta muted" style={{ fontSize: 10.5 }}>
-                {detail.nowPlaying ? 'live on web' : 'manual presence'}
+                {!isSignedIn ? 'local archive' : detail.nowPlaying ? 'live on web' : 'manual presence'}
               </span>
               <button
                 type="button"
@@ -249,7 +267,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 onClick={() => { setPubTitle(''); setPubArtist(''); setShowPublish(true); }}
               >
                 <Plus size={13} />
-                Publish track
+                {isSignedIn ? 'Publish track' : 'Log track'}
               </button>
             </div>
           ) : null}
@@ -263,7 +281,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             previewState={previewState}
             preferredPlatform={preferredPlatform}
             nowMs={nowMs}
-            isDemo={isDemo}
             isOwnCard={isOwnProfile}
             onTogglePreview={() => onTogglePreview(`profile_np_${detail.profile.id}`, detail.nowPlaying!.track)}
           />
@@ -343,6 +360,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {detail.recentListens.length === 0 && detail.topArtistsThisWeek.length === 0 && (
+              <div className="card" style={{ padding: 20, gap: 6 }}>
+                <div className="bold">No tracks saved yet</div>
+                <div className="small muted" style={{ lineHeight: 1.5 }}>
+                  {isOwnProfile && !isSignedIn
+                    ? 'Log a track above or play music on Android for at least 30 seconds and it will appear in your archive automatically.'
+                    : 'Tracks appear here after being played for at least 30 seconds or 50% duration.'}
+                </div>
+              </div>
+            )}
 
             {detail.topArtistsThisWeek.length > 0 && (
               <section className="setting-group">

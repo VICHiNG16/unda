@@ -107,12 +107,18 @@ import app.undertone.core.ui.UndertoneTextTertiary
 import app.undertone.core.ui.UndertoneWarning
 import app.undertone.core.ui.UndertoneWarningMuted
 import coil3.compose.AsyncImage
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -130,6 +136,8 @@ fun ProfileScreen(
     onBlockUser: (suspend () -> Result<Unit>)? = null,
     onRelationshipChanged: (() -> Unit)? = null,
     currentUserId: String? = null,
+    isSignedIn: Boolean = true,
+    onOpenAuth: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -186,7 +194,7 @@ fun ProfileScreen(
     val d = detail
     val nowMs = System.currentTimeMillis()
     val ghostActive = privacy.ghostUntilEpochMs != null && privacy.ghostUntilEpochMs!! > nowMs
-    val isInvisible = isOwnProfile && (!privacy.sharingEnabled || ghostActive)
+    val isInvisible = isOwnProfile && isSignedIn && (!privacy.sharingEnabled || ghostActive)
 
     // Merge instant local session with resolved server metadata for the public card preview.
     val liveCardItem: FeedItem? = if (d != null) {
@@ -244,6 +252,26 @@ fun ProfileScreen(
     }
 
     val isCurrentlyLive = !isInvisible && liveCardItem?.displayStatus == FeedDisplayStatus.LISTENING_NOW
+    var resolvedLiveCover by remember(liveCardItem?.track?.artist, liveCardItem?.track?.title) {
+        mutableStateOf<String?>(null)
+    }
+    LaunchedEffect(liveCardItem?.track?.artist, liveCardItem?.track?.title, liveCardItem?.track?.coverUrl) {
+        val current = liveCardItem ?: return@LaunchedEffect
+        if (!current.track.coverUrl.isNullOrBlank() || current.track.title.isBlank()) return@LaunchedEffect
+        val fetched = fetchItunesCoverUrl(current.track.artist, current.track.title)
+        if (!fetched.isNullOrBlank()) {
+            resolvedLiveCover = fetched
+        }
+    }
+    val displayLiveCardItem = if (
+        liveCardItem != null &&
+        liveCardItem.track.coverUrl.isNullOrBlank() &&
+        !resolvedLiveCover.isNullOrBlank()
+    ) {
+        liveCardItem.copy(track = liveCardItem.track.copy(coverUrl = resolvedLiveCover))
+    } else {
+        liveCardItem
+    }
     val headerTitle = when {
         isOwnProfile -> "Profile"
         d != null -> d.profile.displayName ?: d.profile.username
@@ -253,6 +281,8 @@ fun ProfileScreen(
         d == null -> null
         isInvisible -> "Incognito active"
         isCurrentlyLive -> "Live now"
+        isOwnProfile && !isSignedIn && !hasNotificationAccess -> "Audio capture off"
+        isOwnProfile && !isSignedIn -> "On this device"
         else -> "@${d.profile.username}"
     }
     val headerStatusColor = when {
@@ -275,7 +305,7 @@ fun ProfileScreen(
                 showStatusDot = isCurrentlyLive || isInvisible,
                 onBack = onBack,
                 actions = {
-                    if (d != null) {
+                    if (d != null && (!isOwnProfile || isSignedIn)) {
                         UndertoneCircleIconButton(
                             onClick = {
                                 val text = d.nowPlaying?.let { np ->
@@ -445,12 +475,24 @@ fun ProfileScreen(
                 ) {
                     // Open Editorial Identity Hero (directly on obsidian canvas)
                     item {
+                        val isLocalOwn = isOwnProfile && !isSignedIn
                         val relationTag = when {
+                            isLocalOwn -> "LOCAL"
                             isOwnProfile -> "YOU"
                             d.isFriend -> "FRIEND"
                             else -> "PROFILE"
                         }
-                        val displayName = d.profile.displayName ?: d.profile.username
+                        val displayName = if (isLocalOwn) {
+                            "Your listening"
+                        } else {
+                            d.profile.displayName ?: d.profile.username
+                        }
+                        val heroMonogram = if (isLocalOwn) "Y" else displayName.take(1).uppercase()
+                        val heroSubtitle = if (isLocalOwn) {
+                            "ON THIS DEVICE · ${d.profile.historyDays}D ARCHIVE"
+                        } else {
+                            "@${d.profile.username} · ${d.profile.historyDays}D ARCHIVE"
+                        }
                         Column(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
@@ -469,7 +511,7 @@ fun ProfileScreen(
                                         .background(if (isInvisible) UndertoneWarningMuted else UndertoneAccentMuted),
                                 ) {
                                     Text(
-                                        text = displayName.take(1).uppercase(),
+                                        text = heroMonogram,
                                         style = UndertoneDisplayStyle.copy(
                                             fontSize = 22.sp,
                                             lineHeight = 24.sp,
@@ -514,13 +556,32 @@ fun ProfileScreen(
                                     }
                                     Spacer(Modifier.height(3.dp))
                                     Text(
-                                        text = "@${d.profile.username} · ${d.profile.historyDays}D ARCHIVE",
+                                        text = heroSubtitle,
                                         style = UndertoneMonoStyle.copy(
                                             color = UndertoneTextSecondary,
                                         ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                }
+                                if (isLocalOwn && onOpenAuth != null) {
+                                    Spacer(Modifier.width(10.dp))
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(UndertoneAccentMuted)
+                                            .clickable(onClick = onOpenAuth)
+                                            .padding(horizontal = 13.dp, vertical = 7.dp),
+                                    ) {
+                                        Text(
+                                            text = "Sign in",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = UndertonePrimary,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
 
@@ -762,19 +823,19 @@ fun ProfileScreen(
                     }
 
                     // Live Feed Card preview when visible and actively playing
-                    if (!isInvisible && liveCardItem != null && (!isOwnProfile || hasNotificationAccess)) {
+                    if (!isInvisible && displayLiveCardItem != null && (!isOwnProfile || hasNotificationAccess)) {
                         item {
-                            val liveKey = "profile_live_${liveCardItem.userId}_${liveCardItem.track.title}_${liveCardItem.track.artist}"
+                            val liveKey = "profile_live_${displayLiveCardItem.userId}_${displayLiveCardItem.track.title}_${displayLiveCardItem.track.artist}"
                             val isCurrentLive = previewState.activeTrackKey == liveKey
                             TrackFeedCard(
-                                item = liveCardItem,
+                                item = displayLiveCardItem,
                                 isPlayingPreview = isCurrentLive && previewState.isPlaying,
                                 isLoadingPreview = isCurrentLive && previewState.isLoading,
                                 previewProgress = if (isCurrentLive) previewState.progress else 0f,
                                 previewProviderLabel = if (isCurrentLive) previewState.providerLabel else null,
                                 preferredPlatform = privacy.preferredPlatform,
                                 onTogglePreview = {
-                                    previewPlayer.toggle(liveKey, liveCardItem.track.toTrackRef())
+                                    previewPlayer.toggle(liveKey, displayLiveCardItem.track.toTrackRef())
                                 },
                                 onUserClick = {},
                                 nowEpochMs = nowMs,
@@ -834,6 +895,31 @@ fun ProfileScreen(
                                     valueColor = UndertoneWarning,
                                     modifier = Modifier.weight(1f),
                                 )
+                            }
+                        }
+
+                        if (d.recentListens.isEmpty() && d.topArtistsThisWeek.isEmpty()) {
+                            item {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(UndertoneRadius.Card))
+                                        .background(UndertoneSurface)
+                                        .padding(20.dp),
+                                ) {
+                                    Text(
+                                        text = "No tracks saved yet",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            color = UndertoneTextPrimary,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    )
+                                    Text(
+                                        text = "Play music in any app for at least 30 seconds and it will appear in your archive automatically.",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                    )
+                                }
                             }
                         }
 
@@ -1471,6 +1557,30 @@ private fun ProfileTrackRow(
         }
     }
 }
+
+private suspend fun fetchItunesCoverUrl(artist: String, title: String): String? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val term = URLEncoder.encode("$artist $title".trim(), "UTF-8")
+            val url = URL("https://itunes.apple.com/search?entity=song&limit=1&term=$term")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 5_000
+                requestMethod = "GET"
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@withContext null
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val results = JSONObject(body).optJSONArray("results") ?: return@withContext null
+                if (results.length() == 0) return@withContext null
+                val raw = results.getJSONObject(0).optString("artworkUrl100").takeIf { it.isNotBlank() }
+                    ?: return@withContext null
+                raw.replace(Regex("""\d+x\d+bb"""), "300x300bb")
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
 
 private fun formatListeningTime(ms: Long): String {
     val totalMinutes = (ms / 60_000L).toInt().coerceAtLeast(0)

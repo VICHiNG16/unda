@@ -1,9 +1,10 @@
 package app.undertone.core.data.repository
 
 import android.content.Context
-import app.undertone.core.data.demo.DemoSeedData
 import app.undertone.core.data.local.CachedFeedEntity
 import app.undertone.core.data.local.FeedCacheDao
+import app.undertone.core.data.local.LocalListenDao
+import app.undertone.core.data.local.LocalListenEntity
 import app.undertone.core.data.local.OutboxDao
 import app.undertone.core.data.local.PackageOverrideDao
 import app.undertone.core.data.local.PackageOverrideEntity
@@ -52,25 +53,98 @@ import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+
+private data class ArtworkHit(
+    val album: String? = null,
+    val coverUrl: String? = null,
+    val itunesId: Long? = null,
+    val itunesTrackUrl: String? = null,
+)
+
+private object PublicArtworkLookup {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val cache = ConcurrentHashMap<String, ArtworkHit>()
+
+    suspend fun lookup(artist: String, title: String): ArtworkHit? {
+        val cleanArtist = artist.trim()
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return null
+        val key = "${cleanArtist.lowercase()}::${cleanTitle.lowercase()}"
+        cache[key]?.let { return it }
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val query = URLEncoder.encode("$cleanArtist $cleanTitle".trim(), Charsets.UTF_8.name())
+                val conn = (URL("https://itunes.apple.com/search?entity=song&limit=1&term=$query").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    requestMethod = "GET"
+                }
+                val body = try {
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.bufferedReader().use { it.readText() }
+                    } else {
+                        return@runCatching null
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+                val first = json.parseToJsonElement(body)
+                    .jsonObject["results"]
+                    ?.jsonArray
+                    ?.firstOrNull()
+                    ?.jsonObject
+                    ?: return@runCatching null
+                val rawArt = first["artworkUrl100"]?.jsonPrimitive?.contentOrNull
+                val cover = rawArt?.replace("100x100bb", "300x300bb")
+                val hit = ArtworkHit(
+                    album = first["collectionName"]?.jsonPrimitive?.contentOrNull,
+                    coverUrl = cover,
+                    itunesId = first["trackId"]?.jsonPrimitive?.longOrNull,
+                    itunesTrackUrl = first["trackViewUrl"]?.jsonPrimitive?.contentOrNull,
+                )
+                cache[key] = hit
+                hit
+            }.getOrNull()
+        }
+    }
+}
 
 class OutboxRepositoryImpl(
     context: Context,
     outboxDao: OutboxDao,
     prefs: UserPreferencesDataSource,
     supabaseClient: SupabaseClient?,
+    private val localListenDao: LocalListenDao? = null,
 ) : OutboxRepository {
+    private val artworkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val coordinator = OutboxFlushCoordinator(
         dao = outboxDao,
         transport = SupabaseOutboxTransport(supabaseClient),
@@ -84,6 +158,31 @@ class OutboxRepositoryImpl(
     }
 
     override suspend fun enqueueListen(listen: CompletedListen, playedAtEpochMs: Long) {
+        val dao = localListenDao
+        if (dao != null) {
+            dao.insert(
+                LocalListenEntity(
+                    playedAtEpochMs = playedAtEpochMs,
+                    pkg = listen.pkg,
+                    sourceApp = listen.sourceApp,
+                    title = listen.title,
+                    artist = listen.artist,
+                    album = listen.album,
+                    durationMs = listen.durationMs,
+                    playedMs = listen.playedMs,
+                ),
+            )
+            artworkScope.launch {
+                val hit = PublicArtworkLookup.lookup(listen.artist, listen.title) ?: return@launch
+                dao.updateArtwork(
+                    playedAtEpochMs = playedAtEpochMs,
+                    album = hit.album ?: listen.album,
+                    coverUrl = hit.coverUrl,
+                    itunesId = hit.itunesId,
+                    itunesTrackUrl = hit.itunesTrackUrl,
+                )
+            }
+        }
         coordinator.enqueueListen(listen, playedAtEpochMs)
     }
 
@@ -93,6 +192,7 @@ class OutboxRepositoryImpl(
 class AuthRepositoryImpl(
     private val client: SupabaseClient?,
     private val prefs: UserPreferencesDataSource? = null,
+    private val localListenDao: LocalListenDao? = null,
 ) : AuthRepository {
     private val localDemoUser = MutableStateFlow<UserProfile?>(null)
     private val profileRefreshTrigger = MutableStateFlow(0)
@@ -303,11 +403,7 @@ class AuthRepositoryImpl(
     }
 
     override suspend fun completeProfile(username: String, displayName: String?): Result<UserProfile> = runCatching {
-        val sb = client ?: run {
-            val u = DemoSeedData.me.copy(username = username.lowercase(), displayName = displayName)
-            localDemoUser.value = u
-            return@runCatching u
-        }
+        val sb = client ?: error("Supabase backend is not configured.")
         val dto = sb.postgrest.rpc(
             "ensure_profile",
             buildJsonObject {
@@ -338,7 +434,28 @@ class AuthRepositoryImpl(
     }
 
     override suspend fun exportMyData(): Result<String> = runCatching {
-        val sb = client ?: return@runCatching "{\"mode\":\"demo\",\"note\":\"No server data available.\"}"
+        val sb = client
+        if (sb == null || sb.auth.currentUserOrNull() == null) {
+            val rows = localListenDao?.getAll().orEmpty()
+            val arr = JsonArray(
+                rows.map { row ->
+                    buildJsonObject {
+                        put("played_at", Instant.fromEpochMilliseconds(row.playedAtEpochMs).toString())
+                        put("pkg", row.pkg)
+                        put("source_app", row.sourceApp)
+                        put("title", row.title)
+                        put("artist", row.artist)
+                        row.album?.let { put("album", it) }
+                        row.durationMs?.let { put("duration_ms", it) }
+                        put("played_ms", row.playedMs)
+                    }
+                },
+            )
+            return@runCatching buildJsonObject {
+                put("mode", "local")
+                put("listens", arr)
+            }.toString()
+        }
         sb.postgrest.rpc("export_my_data").data
     }
 }
@@ -456,9 +573,12 @@ class FeedRepositoryImpl(
 
     private suspend fun getFeedInternal(sinceEpochMs: Long?): Result<FeedPage> = runCatching {
         val sb = client
-        val demo = prefs.demoModeEnabled.first()
-        if (sb == null || demo || sb.auth.currentUserOrNull() == null) {
-            return@runCatching DemoSeedData.buildDemoFeed()
+        if (sb == null || sb.auth.currentUserOrNull() == null) {
+            return@runCatching FeedPage(
+                items = emptyList(),
+                serverNowEpochMs = System.currentTimeMillis(),
+                isDemo = false,
+            )
         }
 
         val rows = if (sinceEpochMs == null) {
@@ -689,11 +809,13 @@ private data class ProfileDetailDto(
 class FriendsRepositoryImpl(
     private val client: SupabaseClient?,
     private val prefs: UserPreferencesDataSource,
+    private val localListenDao: LocalListenDao? = null,
+    @Suppress("UNUSED_PARAMETER") private val outboxDao: OutboxDao? = null,
 ) : FriendsRepository {
     override suspend fun listFriends(): Result<List<FriendSummary>> = runCatching {
         val sb = client
-        if (sb == null || prefs.demoModeEnabled.first() || sb.auth.currentUserOrNull() == null) {
-            return@runCatching DemoSeedData.friends
+        if (sb == null || sb.auth.currentUserOrNull() == null) {
+            return@runCatching emptyList()
         }
         val uid = sb.auth.currentUserOrNull()!!.id
         val rows = sb.from("friend_edges")
@@ -709,8 +831,8 @@ class FriendsRepositoryImpl(
 
     override suspend fun listRequests(): Result<List<FriendRequestItem>> = runCatching {
         val sb = client
-        if (sb == null || prefs.demoModeEnabled.first() || sb.auth.currentUserOrNull() == null) {
-            return@runCatching DemoSeedData.pendingRequests
+        if (sb == null || sb.auth.currentUserOrNull() == null) {
+            return@runCatching emptyList()
         }
         sb.postgrest.rpc("get_friend_requests")
             .decodeList<FriendRequestDto>()
@@ -731,11 +853,8 @@ class FriendsRepositoryImpl(
         val q = query.trim()
         if (q.length < 2) return@runCatching emptyList()
         val sb = client
-        if (sb == null || prefs.demoModeEnabled.first() || sb.auth.currentUserOrNull() == null) {
-            return@runCatching DemoSeedData.friends.filter {
-                it.username.contains(q, ignoreCase = true) ||
-                    it.displayName.orEmpty().contains(q, ignoreCase = true)
-            }
+        if (sb == null || sb.auth.currentUserOrNull() == null) {
+            return@runCatching emptyList()
         }
         val safe = q.replace(Regex("[%_,()]"), "")
         if (safe.length < 2) return@runCatching emptyList()
@@ -792,8 +911,130 @@ class FriendsRepositoryImpl(
 
     override suspend fun getProfileDetail(userId: String): Result<UserProfileDetail> = runCatching {
         val sb = client
-        if (sb == null || prefs.demoModeEnabled.first() || sb.auth.currentUserOrNull() == null) {
-            return@runCatching DemoSeedData.profileDetail(userId)
+        if (sb == null || sb.auth.currentUserOrNull() == null) {
+            val now = System.currentTimeMillis()
+            val historyDays = prefs.privacySettings.first().historyDays
+            val sinceMs = now - historyDays.toLong() * 86_400_000L
+            val dao = localListenDao
+            val rows = dao?.getRecent(sinceEpochMs = sinceMs, limit = 300).orEmpty().toMutableList()
+
+            if (dao != null) {
+                var enriched = 0
+                for (i in rows.indices) {
+                    if (enriched >= 5) break
+                    val row = rows[i]
+                    if (row.coverUrl.isNullOrBlank() && row.title.isNotBlank()) {
+                        enriched++
+                        val hit = PublicArtworkLookup.lookup(row.artist, row.title)
+                        if (hit != null) {
+                            dao.updateArtwork(
+                                playedAtEpochMs = row.playedAtEpochMs,
+                                album = hit.album ?: row.album,
+                                coverUrl = hit.coverUrl,
+                                itunesId = hit.itunesId,
+                                itunesTrackUrl = hit.itunesTrackUrl,
+                            )
+                            rows[i] = row.copy(
+                                album = hit.album ?: row.album,
+                                coverUrl = hit.coverUrl,
+                                itunesId = hit.itunesId,
+                                itunesTrackUrl = hit.itunesTrackUrl,
+                            )
+                        }
+                    }
+                }
+            }
+
+            val listens = rows.map { row ->
+                ListenHistoryItem(
+                    playedAtEpochMs = row.playedAtEpochMs,
+                    track = TrackSummary(
+                        title = row.title,
+                        artist = row.artist,
+                        album = row.album,
+                        coverUrl = row.coverUrl,
+                        durationMs = row.durationMs,
+                        itunesId = row.itunesId,
+                        itunesTrackUrl = row.itunesTrackUrl,
+                    ),
+                    sourceApp = row.sourceApp,
+                    playedMs = row.playedMs,
+                )
+            }
+            val weekSinceMs = now - 7L * 86_400_000L
+            val topArtistsThisWeek = listens
+                .filter { it.playedAtEpochMs >= weekSinceMs && it.track.artist.isNotBlank() }
+                .groupBy { it.track.artist.lowercase() }
+                .values
+                .sortedByDescending { it.size }
+                .take(5)
+                .map { group -> ArtistStat(artistName = group.first().track.artist, plays = group.size) }
+
+            val peakHourLocal = listens
+                .filter { it.playedAtEpochMs > 0L }
+                .groupingBy {
+                    val cal = java.util.Calendar.getInstance()
+                    cal.timeInMillis = it.playedAtEpochMs
+                    cal.get(java.util.Calendar.HOUR_OF_DAY)
+                }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key
+
+            val platformCounts = listens.groupingBy { it.sourceApp }.eachCount()
+                .entries.sortedByDescending { it.value }
+                .take(5)
+                .map { PlatformStat(it.key, it.value) }
+            val topTracksLocal = listens
+                .filter { it.track.title.isNotBlank() }
+                .groupBy { "${it.track.artist.lowercase()}::${it.track.title.lowercase()}" }
+                .values
+                .sortedByDescending { it.size }
+                .take(5)
+                .map { group -> TopTrackStat(track = group.first().track, plays = group.size) }
+
+            val dayKeys = listens.filter { it.playedAtEpochMs > 0L }.map {
+                val cal = java.util.Calendar.getInstance()
+                cal.timeInMillis = it.playedAtEpochMs
+                cal.get(java.util.Calendar.YEAR) * 1000 + cal.get(java.util.Calendar.DAY_OF_YEAR)
+            }.distinct().sorted()
+            var streak = 0
+            if (dayKeys.isNotEmpty()) {
+                val todayCal = java.util.Calendar.getInstance()
+                val todayKey = todayCal.get(java.util.Calendar.YEAR) * 1000 + todayCal.get(java.util.Calendar.DAY_OF_YEAR)
+                todayCal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+                val yesterdayKey = todayCal.get(java.util.Calendar.YEAR) * 1000 + todayCal.get(java.util.Calendar.DAY_OF_YEAR)
+                if (dayKeys.last() >= yesterdayKey && dayKeys.last() <= todayKey) {
+                    streak = 1
+                    for (i in dayKeys.size - 2 downTo 0) {
+                        if (dayKeys[i + 1] - dayKeys[i] == 1) streak++ else break
+                    }
+                }
+            }
+
+            return@runCatching UserProfileDetail(
+                profile = UserProfile(
+                    id = "local-me",
+                    username = "local",
+                    displayName = "Your listening",
+                    sharing = false,
+                    historyDays = historyDays,
+                ),
+                nowPlaying = null,
+                recentListens = listens,
+                topArtistsThisWeek = topArtistsThisWeek,
+                stats = UserListeningStats(
+                    totalListens = listens.size,
+                    totalListenMs = listens.sumOf { it.playedMs },
+                    uniqueTracks = listens.map { "${it.track.artist.lowercase()}::${it.track.title.lowercase()}" }.distinct().size,
+                    uniqueArtists = listens.mapNotNull { it.track.artist.lowercase().takeIf(String::isNotBlank) }.distinct().size,
+                    streakDays = streak,
+                    peakHourLocal = peakHourLocal,
+                    platformBreakdown = platformCounts,
+                    topTracks = topTracksLocal,
+                ),
+                isFriend = false,
+            )
         }
         val dto = sb.postgrest.rpc(
             "get_user_profile_detail",

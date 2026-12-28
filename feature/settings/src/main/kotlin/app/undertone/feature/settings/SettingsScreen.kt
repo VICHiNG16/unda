@@ -104,7 +104,6 @@ fun SettingsScreen(
     val privacy by settingsRepository.privacySettings.collectAsState(initial = UserPrivacySettings())
     val packageOverrides by settingsRepository.packageOverrides.collectAsState(initial = emptyMap())
     val currentUser by authRepository.currentUser.collectAsState(initial = null)
-    val demoMode by settingsRepository.demoModeEnabled.collectAsState(initial = false)
 
     var hasNotificationAccess by remember {
         mutableStateOf(PermissionHelper.hasNotificationListenerAccess(context))
@@ -190,9 +189,8 @@ fun SettingsScreen(
     }
 
     val headerSubtitle = when {
-        !authRepository.isBackendConfigured -> "Local mode"
         currentUser != null -> "@${currentUser!!.username}"
-        else -> "Demo mode active"
+        else -> "On this device"
     }
 
     Scaffold(
@@ -220,67 +218,53 @@ fun SettingsScreen(
             // 1. PROFILE
             item {
                 val statusLabel = when {
-                    !authRepository.isBackendConfigured -> "LOCAL"
                     currentUser != null -> "SIGNED IN"
-                    else -> "DEMO"
+                    else -> "LOCAL"
                 }
                 UndertoneSection(
-                    title = "Profile",
+                    title = if (currentUser != null) "Profile" else "Account",
                     trailingLabel = statusLabel,
                 ) {
                     if (!authRepository.isBackendConfigured) {
                         UndertoneSettingRow(
-                            title = "Server not configured",
-                            subtitle = "Running locally on this device.",
+                            title = "On this device",
+                            subtitle = "Your listening archive is saved privately on this device.",
                         )
                     } else if (currentUser == null) {
-                        // Show demo toggle ONLY when signed out.
-                        UndertoneSettingRow(
-                            title = "Demo mode active",
-                            subtitle = "Explore the interface with sample data",
-                            showDivider = false,
-                            trailing = {
-                                UndertoneSwitch(
-                                    checked = demoMode,
-                                    onCheckedChange = { scope.launch { settingsRepository.setDemoModeEnabled(it) } },
-                                )
-                            },
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = UndertoneSpacing.CardPadding, vertical = 14.dp),
+                                .padding(UndertoneSpacing.CardPadding),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "Unda account",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                    text = "Sign in to Unda",
+                                    style = MaterialTheme.typography.titleSmall.copy(
                                         color = UndertoneTextPrimary,
                                         fontWeight = FontWeight.Medium,
                                     ),
                                 )
                                 Text(
-                                    text = "Sync your circle and listening archive",
+                                    text = "Your listening archive is saved privately on this device. Sign in to add friends, share live tracks, and sync across devices.",
                                     style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
                                 )
                             }
-                            Spacer(Modifier.width(12.dp))
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .clip(CircleShape)
                                     .background(UndertonePrimary)
                                     .clickable(onClick = onOpenAuth)
-                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                                    .padding(horizontal = 16.dp, vertical = 11.dp),
                             ) {
                                 Text(
-                                    text = "Sign in",
+                                    text = "Sign in or create account",
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontFamily = FontFamily.SansSerif,
                                         color = UndertoneOnPrimary,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = FontWeight.SemiBold,
                                     ),
                                 )
                             }
@@ -409,8 +393,8 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. PRESENCE & PRIVACY
-            item {
+            // 2. PRESENCE & PRIVACY (signed-in online controls only)
+            if (currentUser != null) item {
                 UndertoneSection(title = "Presence & privacy") {
                     UndertoneSettingRow(
                         title = "Live sharing",

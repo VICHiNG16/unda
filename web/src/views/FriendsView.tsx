@@ -14,6 +14,7 @@ import { LiveSignalBars, QrCodeBox } from '../components/Shared';
 import { FeedItem, FriendRequestItem, FriendSummary } from '../types';
 
 interface FriendsViewProps {
+  isSignedIn: boolean;
   friends: FriendSummary[];
   requests: FriendRequestItem[];
   feedItems: FeedItem[];
@@ -23,10 +24,12 @@ interface FriendsViewProps {
   onCreateInviteLink: () => Promise<string>;
   onRedeemInviteCode: (code: string) => Promise<void>;
   onOpenProfile: (userId: string) => void;
+  onOpenAuth: () => void;
   onNotify: (text: string, isError?: boolean) => void;
 }
 
 export const FriendsView: React.FC<FriendsViewProps> = ({
+  isSignedIn,
   friends,
   requests,
   feedItems,
@@ -36,6 +39,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   onCreateInviteLink,
   onRedeemInviteCode,
   onOpenProfile,
+  onOpenAuth,
   onNotify,
 }) => {
   const [query, setQuery] = useState('');
@@ -51,6 +55,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const [redeemBusy, setRedeemBusy] = useState(false);
 
   useEffect(() => {
+    if (!isSignedIn) return;
     const q = query.trim();
     if (q.length < 2) {
       setResults([]);
@@ -69,7 +74,37 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       }
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [query, onSearchUsers]);
+  }, [query, onSearchUsers, isSignedIn]);
+
+  if (!isSignedIn) {
+    return (
+      <>
+        <header className="top-bar">
+          <div>
+            <h1>Friends</h1>
+            <div className="top-bar-sub muted">sign in to connect</div>
+          </div>
+        </header>
+
+        <main className="content">
+          <div className="card" style={{ padding: 22, gap: 12 }}>
+            <span className="mono-label tertiary">CIRCLE</span>
+            <div className="col" style={{ gap: 6 }}>
+              <h2 className="modal-title" style={{ fontSize: 19 }}>
+                Build your listening circle
+              </h2>
+              <p className="small muted" style={{ margin: 0, lineHeight: 1.55 }}>
+                Create an account or sign in to add friends by @username, share QR invite links, and see when someone is listening live.
+              </p>
+            </div>
+            <button type="button" className="btn btn-primary btn-full" onClick={onOpenAuth}>
+              Sign in or create account
+            </button>
+          </div>
+        </main>
+      </>
+    );
+  }
 
   const friendIds = new Set(friends.map((f) => f.userId));
   const requestIds = new Set(requests.map((r) => r.userId));

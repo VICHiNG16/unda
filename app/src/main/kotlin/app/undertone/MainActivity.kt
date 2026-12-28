@@ -97,6 +97,7 @@ import app.undertone.core.detection.PermissionHelper
 import app.undertone.core.domain.repository.AuthRepository
 import app.undertone.core.domain.repository.FeedRepository
 import app.undertone.core.domain.repository.FriendsRepository
+import app.undertone.core.domain.repository.OutboxRepository
 import app.undertone.core.domain.repository.SettingsRepository
 import app.undertone.core.model.DetectionLabSnapshot
 import app.undertone.core.player.PreviewPlayer
@@ -133,6 +134,7 @@ class MainActivity : ComponentActivity() {
     private val authRepository: AuthRepository by inject()
     private val feedRepository: FeedRepository by inject()
     private val friendsRepository: FriendsRepository by inject()
+    private val outboxRepository: OutboxRepository by inject()
     private val settingsRepository: SettingsRepository by inject()
     private val coordinator: DetectionCoordinator by inject()
     private val previewPlayer: PreviewPlayer by inject()
@@ -174,8 +176,9 @@ class MainActivity : ComponentActivity() {
                 val externalAuthError by pendingAuthError.collectAsState()
                 val recoveryModalVisible by showPasswordRecoveryModal.collectAsState()
 
-                var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+                var selectedTabIndex by rememberSaveable { mutableIntStateOf(if (onboardingDone == true && currentUser == null) 2 else 0) }
                 var visitedTabs by remember { mutableStateOf(setOf(selectedTabIndex)) }
+                var userSwitchedTab by rememberSaveable { mutableStateOf(false) }
 
                 var hasNotificationAccess by remember {
                     mutableStateOf(PermissionHelper.hasNotificationListenerAccess(context))
@@ -193,6 +196,13 @@ class MainActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(currentUser?.id) {
+                    if (currentUser != null) {
+                        outboxRepository.flushNow()
+                        if (!userSwitchedTab && onboardingDone == true && selectedTabIndex == 2 && currentRoute == "main") {
+                            selectedTabIndex = 0
+                            visitedTabs = visitedTabs + 0
+                        }
+                    }
                     friendsRepository.listRequests().onSuccess { list ->
                         incomingRequestCount = list.count { it.incoming }
                     }
@@ -206,6 +216,7 @@ class MainActivity : ComponentActivity() {
 
                 val navigateToMain: (Int?) -> Unit = { tabIndex ->
                     if (tabIndex != null) {
+                        userSwitchedTab = true
                         selectedTabIndex = tabIndex
                         visitedTabs = visitedTabs + tabIndex
                     }
@@ -302,6 +313,7 @@ class MainActivity : ComponentActivity() {
                                     authRepository = authRepository,
                                     settingsRepository = settingsRepository,
                                     onComplete = { navigateToMain(0) },
+                                    onContinueWithoutAccount = { navigateToMain(2) },
                                     onOpenDetectionLab = { navController.navigate("lab") },
                                     externalAuthError = externalAuthError,
                                     onConsumeExternalAuthError = { pendingAuthError.value = null },
@@ -318,6 +330,7 @@ class MainActivity : ComponentActivity() {
                                     authRepository = authRepository,
                                     settingsRepository = settingsRepository,
                                     onComplete = { navigateToMain(0) },
+                                    onContinueWithoutAccount = { navigateToMain(2) },
                                     onOpenDetectionLab = { navController.navigate("lab") },
                                     startAtAuth = true,
                                     onBack = safeBack,
@@ -329,7 +342,7 @@ class MainActivity : ComponentActivity() {
                         composable("main") {
                             val density = LocalDensity.current
                             val slidePx = remember(density) { with(density) { 18.dp.toPx() } }
-                            val myUserId = currentUser?.id ?: "demo-me"
+                            val myUserId = currentUser?.id ?: "local-me"
 
                             Box(modifier = Modifier.fillMaxSize()) {
                                 for (index in tabs.indices) {
@@ -381,6 +394,7 @@ class MainActivity : ComponentActivity() {
                                                         PermissionHelper.openNotificationListenerSettings(context)
                                                     },
                                                     onOpenFriends = { navigateToMain(1) },
+                                                    isSignedIn = currentUser != null,
                                                 )
                                                 1 -> FriendsScreen(
                                                     friendsRepository = friendsRepository,
@@ -388,6 +402,7 @@ class MainActivity : ComponentActivity() {
                                                     currentUserId = currentUser?.id,
                                                     onRequestsCountChanged = { incomingRequestCount = it },
                                                     feedRepository = feedRepository,
+                                                    onOpenAuth = { navController.navigate("auth") },
                                                 )
                                                 2 -> ProfileScreen(
                                                     userId = myUserId,
@@ -405,6 +420,8 @@ class MainActivity : ComponentActivity() {
                                                     onBlockUser = null,
                                                     onRelationshipChanged = null,
                                                     currentUserId = myUserId,
+                                                    isSignedIn = currentUser != null,
+                                                    onOpenAuth = { navController.navigate("auth") },
                                                 )
                                                 3 -> SettingsScreen(
                                                     settingsRepository = settingsRepository,
@@ -447,7 +464,9 @@ class MainActivity : ComponentActivity() {
                                     null
                                 },
                                 onRelationshipChanged = safeBack,
-                                currentUserId = currentUser?.id ?: "demo-me",
+                                currentUserId = currentUser?.id ?: "local-me",
+                                isSignedIn = currentUser != null,
+                                onOpenAuth = { navController.navigate("auth") },
                             )
                         }
                         composable("lab") {
