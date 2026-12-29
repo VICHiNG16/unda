@@ -270,6 +270,13 @@ data class UserFeedbackItem(
 )
 
 @Serializable
+enum class UpdateImportance {
+    MINOR,
+    RECOMMENDED,
+    CRITICAL,
+}
+
+@Serializable
 data class AppUpdateInfo(
     val currentVersion: String,
     val latestVersion: String? = null,
@@ -280,6 +287,41 @@ data class AppUpdateInfo(
     val sha256Checksum: String? = null,
     val checkedAtEpochMs: Long = 0L,
 )
+
+fun classifyUpdateImportance(
+    currentVersion: String,
+    latestVersion: String,
+    releaseNotes: String = "",
+    minVersionRequired: Boolean = false,
+): UpdateImportance {
+    if (minVersionRequired) return UpdateImportance.CRITICAL
+    val notesLower = releaseNotes.lowercase()
+    if (
+        "[critical]" in notesLower ||
+        "[required]" in notesLower ||
+        "security fix" in notesLower ||
+        "breaking change" in notesLower
+    ) {
+        return UpdateImportance.CRITICAL
+    }
+    fun parseCore(v: String): List<Int> = v.trim()
+        .removePrefix("v").removePrefix("V")
+        .substringBefore('-').substringBefore('+')
+        .split('.')
+        .map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+
+    val cur = parseCore(currentVersion)
+    val lat = parseCore(latestVersion)
+    val curMajor = cur.getOrElse(0) { 0 }
+    val latMajor = lat.getOrElse(0) { 0 }
+    val curMinor = cur.getOrElse(1) { 0 }
+    val latMinor = lat.getOrElse(1) { 0 }
+    return when {
+        latMajor > curMajor -> UpdateImportance.CRITICAL
+        latMinor > curMinor -> UpdateImportance.RECOMMENDED
+        else -> UpdateImportance.MINOR
+    }
+}
 
 @Serializable
 data class SharedProfileCard(

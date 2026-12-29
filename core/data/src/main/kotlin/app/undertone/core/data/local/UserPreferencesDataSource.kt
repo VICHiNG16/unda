@@ -34,6 +34,9 @@ class UserPreferencesDataSource(private val context: Context) {
         val NOTIF_BASELINE_INIT = booleanPreferencesKey("notif_baseline_init")
         val NOTIF_ROOM_TIMESTAMPS_JSON = stringPreferencesKey("notif_room_timestamps_json")
         val NOTIF_REQUEST_USER_IDS_JSON = stringPreferencesKey("notif_request_user_ids_json")
+        val UPDATE_LAST_CHECK_MS = longPreferencesKey("update_last_check_ms")
+        val UPDATE_SNOOZED_VERSION = stringPreferencesKey("update_snoozed_version")
+        val UPDATE_SNOOZE_UNTIL_MS = longPreferencesKey("update_snooze_until_ms")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val DEMO_MODE = booleanPreferencesKey("demo_mode_enabled")
     }
@@ -131,6 +134,26 @@ class UserPreferencesDataSource(private val context: Context) {
             it[Keys.NOTIF_BASELINE_INIT] = baselineInit
             it[Keys.NOTIF_ROOM_TIMESTAMPS_JSON] = roomTimestampsJson
             it[Keys.NOTIF_REQUEST_USER_IDS_JSON] = requestUserIdsJson
+        }
+    }
+
+    suspend fun getUpdatePromptState(): Triple<Long, String, Long> {
+        val prefs = context.undertoneDataStore.data.first()
+        return Triple(
+            prefs[Keys.UPDATE_LAST_CHECK_MS] ?: 0L,
+            prefs[Keys.UPDATE_SNOOZED_VERSION].orEmpty(),
+            prefs[Keys.UPDATE_SNOOZE_UNTIL_MS] ?: 0L,
+        )
+    }
+
+    suspend fun recordUpdateCheck(epochMs: Long) {
+        context.undertoneDataStore.edit { it[Keys.UPDATE_LAST_CHECK_MS] = epochMs }
+    }
+
+    suspend fun snoozeUpdate(version: String, untilEpochMs: Long) {
+        context.undertoneDataStore.edit {
+            it[Keys.UPDATE_SNOOZED_VERSION] = version
+            it[Keys.UPDATE_SNOOZE_UNTIL_MS] = untilEpochMs
         }
     }
 

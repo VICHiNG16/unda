@@ -3,6 +3,7 @@ package app.undertone
 import android.Manifest
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -97,6 +98,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import app.undertone.core.data.local.UserPreferencesDataSource
 import app.undertone.core.data.supabase.SupabaseClientHolder
 import app.undertone.core.detection.DetectionCoordinator
 import app.undertone.core.detection.PermissionHelper
@@ -106,9 +108,12 @@ import app.undertone.core.domain.repository.FriendsRepository
 import app.undertone.core.domain.repository.OutboxRepository
 import app.undertone.core.domain.repository.SettingsRepository
 import app.undertone.core.domain.repository.SocialRepository
+import app.undertone.core.model.AppUpdateInfo
 import app.undertone.core.model.DetectionLabSnapshot
 import app.undertone.core.model.SharedProfileCard
 import app.undertone.core.model.TrackSummary
+import app.undertone.core.model.UpdateImportance
+import app.undertone.core.model.classifyUpdateImportance
 import app.undertone.core.player.PreviewPlayer
 import app.undertone.core.ui.UndertoneAccentMuted
 import app.undertone.core.ui.UndertoneBg
@@ -148,6 +153,7 @@ class MainActivity : ComponentActivity() {
     private val outboxRepository: OutboxRepository by inject()
     private val settingsRepository: SettingsRepository by inject()
     private val socialRepository: SocialRepository by inject()
+    private val userPrefs: UserPreferencesDataSource by inject()
     private val coordinator: DetectionCoordinator by inject()
     private val previewPlayer: PreviewPlayer by inject()
     private val supabaseHolder: SupabaseClientHolder by inject()
@@ -221,6 +227,41 @@ class MainActivity : ComponentActivity() {
                 var pendingPostTrack by remember { mutableStateOf<TrackSummary?>(null) }
                 var sharedProfilePreview by remember { mutableStateOf<SharedProfileCard?>(null) }
                 var preservedUsernameForAuth by remember { mutableStateOf<String?>(null) }
+                var pendingUpdatePrompt by remember { mutableStateOf<Pair<AppUpdateInfo, Pair<UpdateImportance, Boolean>>?>(null) }
+
+                LaunchedEffect(Unit) {
+                    delay(2_500L)
+                    val now = System.currentTimeMillis()
+                    val (lastCheckMs, snoozedVersion, snoozeUntilMs) = runCatching {
+                        userPrefs.getUpdatePromptState()
+                    }.getOrDefault(Triple(0L, "", 0L))
+
+                    val remoteCfg = feedRepository.getRemoteConfig().getOrNull()
+                    val minVersionRequired = remoteCfg != null && remoteCfg.minSupportedVersion > BuildConfig.VERSION_CODE
+
+                    val shouldCheck = minVersionRequired || (now - lastCheckMs) >= 6 * 3_600_000L
+                    if (!shouldCheck) return@LaunchedEffect
+
+                    userPrefs.recordUpdateCheck(now)
+                    socialRepository.checkForAppUpdates(BuildConfig.VERSION_NAME).onSuccess { info ->
+                        val latestVer = info.latestVersion?.trim().orEmpty()
+                        if (!info.hasUpdate && !minVersionRequired) return@onSuccess
+                        if (latestVer.isBlank() && !minVersionRequired) return@onSuccess
+                        val importance = classifyUpdateImportance(
+                            currentVersion = BuildConfig.VERSION_NAME,
+                            latestVersion = latestVer.ifBlank { BuildConfig.VERSION_NAME },
+                            releaseNotes = info.releaseNotes,
+                            minVersionRequired = minVersionRequired,
+                        )
+                        val isSnoozed = !minVersionRequired &&
+                            importance != UpdateImportance.CRITICAL &&
+                            snoozedVersion == latestVer &&
+                            now < snoozeUntilMs
+                        if (!isSnoozed) {
+                            pendingUpdatePrompt = info to (importance to minVersionRequired)
+                        }
+                    }
+                }
 
                 DisposableEffect(lifecycleOwner, context) {
                     val observer = LifecycleEventObserver { _, event ->
@@ -653,6 +694,121 @@ class MainActivity : ComponentActivity() {
                             onSelectTab = { index -> navigateToMain(index) },
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )
+                    }
+
+                    pendingUpdatePrompt?.let { (info, meta) ->
+                        val (importance, isForced) = meta
+                        val latestLabel = info.latestVersion?.removePrefix("v")?.takeIf { it.isNotBlank() } ?: "new"
+                        val downloadUrl = info.apkDownloadUrl?.takeIf { it.isNotBlank() }
+                            ?: info.releaseUrl?.takeIf { it.isNotBlank() }
+                            ?: "https://github.com/VICHiNG16/unda/releases/latest"
+                        val openUpdate: () -> Unit = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
+                            }
+                            if (!isForced) pendingUpdatePrompt = null
+                        }
+                        val snoozeLater: () -> Unit = {
+                            pendingUpdatePrompt = null
+                            val ver = info.latestVersion?.trim().orEmpty()
+                            if (ver.isNotBlank() && importance != UpdateImportance.CRITICAL) {
+                                val snoozeMs = when (importance) {
+                                    UpdateImportance.RECOMMENDED -> 3L * 24 * 3_600_000L
+                                    UpdateImportance.MINOR -> 7L * 24 * 3_600_000L
+                                    UpdateImportance.CRITICAL -> 0L
+                                }
+                                scope.launch {
+                                    userPrefs.snoozeUpdate(ver, System.currentTimeMillis() + snoozeMs)
+                                }
+                            }
+                        }
+
+                        if (importance == UpdateImportance.CRITICAL) {
+                            UndertoneModal(
+                                onDismissRequest = { if (!isForced) snoozeLater() },
+                                eyebrow = if (isForced) "REQUIRED UPDATE" else "IMPORTANT UPDATE",
+                                title = "Unda v$latestLabel",
+                                confirmLabel = "Update now",
+                                dismissLabel = if (isForced) "" else "Later",
+                                onConfirm = openUpdate,
+                            ) {
+                                Text(
+                                    text = info.releaseNotes.trim().take(240).ifBlank {
+                                        "An important update is ready for Unda with fixes and improvements."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                )
+                            }
+                        } else {
+                            // Subtle non-intrusive floating pill bar right above the dock
+                            Surface(
+                                color = UndertoneSurfaceHigh,
+                                shape = RoundedCornerShape(UndertoneRadius.Card),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                                shadowElevation = 10.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(
+                                        start = 14.dp,
+                                        end = 14.dp,
+                                        bottom = if (showBottomBar) 82.dp else 14.dp,
+                                    )
+                                    .fillMaxWidth()
+                                    .zIndex(20f),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "v$latestLabel available",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = UndertoneTextPrimary,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = if (importance == UpdateImportance.RECOMMENDED) "Recommended update" else "Minor update",
+                                            style = UndertoneMonoStyle.copy(
+                                                fontSize = 9.sp,
+                                                color = if (importance == UpdateImportance.RECOMMENDED) UndertonePrimary else UndertoneTextTertiary,
+                                            ),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                            .clickable(onClick = snoozeLater)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(
+                                            text = "Later",
+                                            style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                            .background(UndertonePrimary)
+                                            .clickable(onClick = openUpdate)
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(
+                                            text = "Update",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = UndertoneOnPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     sharedProfilePreview?.let { card ->

@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.9.0';
+export const APP_VERSION = '0.9.1';
 export const GITHUB_REPO = 'VICHiNG16/unda';
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
 
@@ -309,6 +309,31 @@ export function formatRelativeListenTime(playedAtMs: number, nowMs = Date.now())
 
 export function isTrackResolved(track: TrackSummary): boolean {
   return Boolean(track.id || track.deezerId || track.itunesId);
+}
+
+export type UpdateImportance = 'minor' | 'recommended' | 'critical';
+
+export function classifyUpdateImportance(
+  currentVersion: string,
+  latestVersion: string,
+  releaseNotes = '',
+): UpdateImportance {
+  const notes = releaseNotes.toLowerCase();
+  if (
+    notes.includes('[critical]')
+    || notes.includes('[required]')
+    || notes.includes('security fix')
+    || notes.includes('breaking change')
+  ) {
+    return 'critical';
+  }
+  const parseCore = (v: string) =>
+    v.trim().replace(/^v/i, '').split('-')[0].split('+')[0].split('.').map((n) => parseInt(n, 10) || 0);
+  const cur = parseCore(currentVersion);
+  const lat = parseCore(latestVersion);
+  if ((lat[0] ?? 0) > (cur[0] ?? 0)) return 'critical';
+  if ((lat[1] ?? 0) > (cur[1] ?? 0)) return 'recommended';
+  return 'minor';
 }
 
 export interface SharedProfileCard {

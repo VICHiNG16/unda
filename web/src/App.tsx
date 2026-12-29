@@ -3,7 +3,10 @@ import { Eye, EyeOff, Home, Loader2, Settings, User, Users } from 'lucide-react'
 import { BrandLogo, FloatingMiniPlayer } from './components/Shared';
 import { ShareTrackModal } from './components/SocialShared';
 import {
+  APP_VERSION,
+  AppReleaseInfo,
   ChatRoom,
+  classifyUpdateImportance,
   FeedItem,
   FeedPost,
   FeedReactionSummary,
@@ -13,6 +16,7 @@ import {
   normalizePlatformId,
   StreamingPlatformId,
   TrackSummary,
+  UpdateImportance,
   UserProfile,
   UserProfileDetail,
   VibeEmoji,
@@ -20,6 +24,7 @@ import {
 import { enrichFeedItem } from './lib/feedStatus';
 import { previewPlayer, PreviewState } from './lib/previewPlayer';
 import {
+  checkForLatestRelease,
   getProfileByUsername,
   jsonToAnthem,
   jsonToTrackList,
@@ -27,6 +32,7 @@ import {
   listFeedPosts,
   lookupPublicArtwork,
   openOrCreateDm,
+  reloadLatestWebBuild,
   sendChatMessage,
   updateProfileCustomization,
 } from './lib/socialApi';
@@ -285,6 +291,30 @@ export function App() {
   const notifBaselineInitRef = useRef(false);
   const notifRoomTsRef = useRef<Map<string, number>>(new Map());
   const notifReqIdsRef = useRef<Set<string>>(new Set());
+  const [updateBanner, setUpdateBanner] = useState<{
+    release: AppReleaseInfo;
+    importance: UpdateImportance;
+  } | null>(null);
+
+  // Automatic quiet update check (max once every 6h)
+  useEffect(() => {
+    const now = Date.now();
+    const lastCheck = Number(localStorage.getItem('ut_last_update_check_ms') || '0');
+    if (now - lastCheck < 6 * 3_600_000) return;
+    const timer = window.setTimeout(async () => {
+      localStorage.setItem('ut_last_update_check_ms', String(Date.now()));
+      const res = await checkForLatestRelease();
+      if (res.status !== 'update_available' || !res.release) return;
+      const importance = classifyUpdateImportance(APP_VERSION, res.release.version, res.release.body);
+      const snoozedVer = localStorage.getItem('ut_snoozed_update_ver') || '';
+      const snoozeUntil = Number(localStorage.getItem('ut_snoozed_update_until') || '0');
+      if (importance !== 'critical' && snoozedVer === res.release.version && Date.now() < snoozeUntil) {
+        return;
+      }
+      setUpdateBanner({ release: res.release, importance });
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [tab, setTab] = useState<TabRoute>('feed');
   const [viewingUserId, setViewingUserId] = useState<string | null>(null);
   const [preferredPlatform, setPreferredPlatform] = useState<StreamingPlatformId>(() => {
@@ -1532,6 +1562,70 @@ export function App() {
         onPauseOrResume={() => previewPlayer.pauseOrResume()}
         onStop={() => previewPlayer.stop()}
       />
+
+      {updateBanner && (
+        <div
+          style={{
+            position: 'fixed',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            bottom: 84,
+            zIndex: 45,
+            width: 'min(440px, calc(100vw - 24px))',
+            background: 'var(--surface-high, #22252A)',
+            border: '1px solid rgba(255,255,255,0.08)',
+            borderRadius: 14,
+            padding: '9px 12px',
+            boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+          }}
+          role="status"
+        >
+          <div className="col flex-1" style={{ gap: 1, minWidth: 0 }}>
+            <span className="small semibold truncate">v{updateBanner.release.version} available</span>
+            <span
+              className="mono-meta"
+              style={{
+                fontSize: 9,
+                color: updateBanner.importance === 'minor' ? 'var(--text-tertiary)' : 'var(--primary)',
+              }}
+            >
+              {updateBanner.importance === 'critical'
+                ? 'IMPORTANT UPDATE'
+                : updateBanner.importance === 'recommended'
+                ? 'RECOMMENDED UPDATE'
+                : 'MINOR UPDATE'}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              const { release, importance } = updateBanner;
+              if (importance !== 'critical') {
+                const days = importance === 'recommended' ? 3 : 7;
+                localStorage.setItem('ut_snoozed_update_ver', release.version);
+                localStorage.setItem('ut_snoozed_update_until', String(Date.now() + days * 86_400_000));
+              }
+              setUpdateBanner(null);
+            }}
+          >
+            Later
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              setUpdateBanner(null);
+              reloadLatestWebBuild();
+            }}
+          >
+            Update
+          </button>
+        </div>
+      )}
 
       <div className="nav-dock-wrap">
         <nav className="bottom-nav" aria-label="Main navigation">
