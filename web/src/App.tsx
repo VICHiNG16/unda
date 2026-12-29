@@ -43,6 +43,7 @@ import {
   mapAuthError,
   supabase,
 } from './lib/supabase';
+import { AdminConsoleView } from './views/AdminConsoleView';
 import { AuthView } from './views/AuthView';
 import { CircleView } from './views/CircleView';
 import { FeedView } from './views/FeedView';
@@ -317,6 +318,7 @@ export function App() {
   }, []);
   const [tab, setTab] = useState<TabRoute>('feed');
   const [viewingUserId, setViewingUserId] = useState<string | null>(null);
+  const [adminConsoleOpen, setAdminConsoleOpen] = useState(false);
   const [preferredPlatform, setPreferredPlatform] = useState<StreamingPlatformId>(() => {
     const saved = localStorage.getItem('ut_preferred_platform');
     return saved ? normalizePlatformId(saved) : 'spotify';
@@ -1165,7 +1167,7 @@ export function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${adminConsoleOpen ? ' app-shell-wide' : ''}`}>
       {toast && (
         <div className={`toast ${toast.isError ? 'error' : ''}`} role="status">
           {toast.text}
@@ -1173,10 +1175,31 @@ export function App() {
       )}
 
       <div
-        key={viewingUserId ? `friend-${viewingUserId}` : tab === 'friends' && activeRoomId ? `chat-${activeRoomId}` : tab}
+        key={adminConsoleOpen ? 'admin-console' : viewingUserId ? `friend-${viewingUserId}` : tab === 'friends' && activeRoomId ? `chat-${activeRoomId}` : tab}
         className="view-transition"
       >
-      {viewingUserId && friendDetail ? (
+      {adminConsoleOpen ? (
+        <AdminConsoleView
+          onBack={() => setAdminConsoleOpen(false)}
+          onOpenProfile={(uid) => {
+            setAdminConsoleOpen(false);
+            openProfile(uid);
+          }}
+          onPreviewUpdateBanner={(importance) => {
+            setUpdateBanner({
+              importance,
+              release: {
+                tagName: 'v0.9.9-preview',
+                version: '0.9.9-preview',
+                name: 'Preview Update',
+                body: `Previewing how the ${importance} update banner looks in Unda.`,
+                htmlUrl: 'https://github.com/VICHiNG16/unda/releases/latest',
+              },
+            });
+          }}
+          onNotify={notify}
+        />
+      ) : viewingUserId && friendDetail ? (
         <ProfileView
           detail={friendDetail}
           viewerDetail={myDetail}
@@ -1516,6 +1539,7 @@ export function App() {
             notify('Account permanently deleted.');
           }}
           onOpenAuth={() => setShowAuth(true)}
+          onOpenAdminConsole={() => setAdminConsoleOpen(true)}
           onNotify={notify}
         />
       )}
@@ -1627,6 +1651,7 @@ export function App() {
         </div>
       )}
 
+      {!adminConsoleOpen && (
       <div className="nav-dock-wrap">
         <nav className="bottom-nav" aria-label="Main navigation">
           <span
@@ -1686,6 +1711,7 @@ export function App() {
           </button>
         </nav>
       </div>
+      )}
     </div>
   );
 }

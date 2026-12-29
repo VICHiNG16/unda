@@ -339,17 +339,73 @@ data class SharedProfileCard(
 @Serializable
 data class AdminDashboardMetrics(
     val totalUsers: Int = 0,
+    val newUsers7d: Int = 0,
     val active24h: Int = 0,
     val active7d: Int = 0,
+    val active30d: Int = 0,
     val liveNow: Int = 0,
     val totalListens: Int = 0,
+    val listens24h: Int = 0,
+    val listens7d: Int = 0,
     val totalRooms: Int = 0,
     val totalGroups: Int = 0,
     val totalMessages: Int = 0,
+    val messages24h: Int = 0,
+    val messages7d: Int = 0,
     val totalPosts: Int = 0,
+    val posts7d: Int = 0,
+    val friendshipsCount: Int = 0,
     val openFeedback: Int = 0,
     val openAlerts: Int = 0,
     val matchReportsCount: Int = 0,
+)
+
+@Serializable
+data class AdminTableStorageEntry(
+    val name: String,
+    val bytes: Long,
+    val rowCount: Int,
+)
+
+@Serializable
+data class AdminCatalogHealth(
+    val tracks: Int = 0,
+    val artists: Int = 0,
+    val albums: Int = 0,
+    val aliases: Int = 0,
+    val queuePending: Int = 0,
+    val queueFailed: Int = 0,
+    val lastError: String? = null,
+)
+
+@Serializable
+data class AdminStorageTelemetry(
+    val dbSizeBytes: Long = 0L,
+    val dbLimitBytes: Long = 524_288_000L,
+    val mauLimit: Int = 50_000,
+    val realtimeLimit: Int = 200,
+    val tables: List<AdminTableStorageEntry> = emptyList(),
+    val catalog: AdminCatalogHealth = AdminCatalogHealth(),
+)
+
+@Serializable
+data class AdminDailyActivityPoint(
+    val day: String,
+    val listens: Int = 0,
+    val activeUsers: Int = 0,
+    val newUsers: Int = 0,
+)
+
+@Serializable
+data class AdminLiveSessionEntry(
+    val userId: String,
+    val username: String,
+    val displayName: String? = null,
+    val title: String,
+    val artist: String,
+    val sourceApp: String,
+    val state: Int,
+    val updatedAtEpochMs: Long,
 )
 
 @Serializable
@@ -394,6 +450,8 @@ data class AdminRecentUserEntry(
     val email: String = "",
     val sharing: Int = 1,
     val createdAtEpochMs: Long = 0L,
+    val lastActiveEpochMs: Long = 0L,
+    val listenCount: Int = 0,
 )
 
 @Serializable
@@ -406,6 +464,10 @@ data class AdminAppConfigState(
 @Serializable
 data class AdminDashboardData(
     val metrics: AdminDashboardMetrics = AdminDashboardMetrics(),
+    val storage: AdminStorageTelemetry = AdminStorageTelemetry(),
+    val dailyActivity: List<AdminDailyActivityPoint> = emptyList(),
+    val platformSplit: List<PlatformStat> = emptyList(),
+    val liveSessions: List<AdminLiveSessionEntry> = emptyList(),
     val feedback: List<AdminFeedbackEntry> = emptyList(),
     val matchReports: List<AdminMatchReportEntry> = emptyList(),
     val opsAlerts: List<AdminOpsAlertEntry> = emptyList(),

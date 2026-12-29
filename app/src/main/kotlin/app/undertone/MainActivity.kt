@@ -48,6 +48,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -409,7 +410,7 @@ class MainActivity : ComponentActivity() {
 
                 val tabs = remember {
                     listOf(
-                        BottomTab("feed", "Feed", Icons.Rounded.GraphicEq),
+                        BottomTab("feed", "Feed", Icons.Rounded.Home),
                         BottomTab("friends", "Friends", Icons.Rounded.Group),
                         BottomTab("profile_me", "Profile", Icons.Rounded.Person),
                         BottomTab("settings", "Settings", Icons.Rounded.Settings),
@@ -621,6 +622,9 @@ class MainActivity : ComponentActivity() {
                                                     onBackgroundSyncToggled = { enabled ->
                                                         UndaBackgroundService.syncServiceState(context, enabled)
                                                     },
+                                                    onOpenAdminConsole = {
+                                                        navController.navigate("admin")
+                                                    },
                                                 )
                                             }
                                         }
@@ -682,6 +686,23 @@ class MainActivity : ComponentActivity() {
                                     onBack = safeBack,
                                 )
                             }
+                        }
+                        composable("admin") {
+                            AdminConsoleScreen(
+                                socialRepository = socialRepository,
+                                outboxRepository = outboxRepository,
+                                settingsRepository = settingsRepository,
+                                onBack = safeBack,
+                                onOpenProfile = { uid -> navController.navigate("profile/$uid") },
+                                onPreviewUpdatePrompt = { importance ->
+                                    pendingUpdatePrompt = AppUpdateInfo(
+                                        currentVersion = BuildConfig.VERSION_NAME,
+                                        latestVersion = "0.9.9-preview",
+                                        hasUpdate = true,
+                                        releaseNotes = "Previewing how the ${importance.name.lowercase()} update prompt looks in Unda.",
+                                    ) to (importance to false)
+                                },
+                            )
                         }
                     }
 

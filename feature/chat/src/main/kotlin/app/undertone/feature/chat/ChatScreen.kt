@@ -139,6 +139,9 @@ fun ChatScreen(
     newGroupTrigger: Int = 0,
     newMessageTrigger: Int = 0,
     refreshTrigger: Int = 0,
+    initialRooms: List<ChatRoomSummary> = emptyList(),
+    hasLoadedRoomsInitially: Boolean = false,
+    onRoomsLoaded: (List<ChatRoomSummary>) -> Unit = {},
     topContent: (@Composable () -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
@@ -146,11 +149,12 @@ fun ChatScreen(
     val previewState by previewPlayer.state.collectAsState()
     val privacy by settingsRepository.privacySettings.collectAsState(initial = UserPrivacySettings())
 
-    var rooms by remember { mutableStateOf<List<ChatRoomSummary>>(emptyList()) }
+    var rooms by remember { mutableStateOf(initialRooms) }
+    var hasLoadedRooms by remember { mutableStateOf(hasLoadedRoomsInitially || initialRooms.isNotEmpty()) }
     var friends by remember { mutableStateOf<List<FriendSummary>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var isRefreshing by remember { mutableStateOf(false) }
-    var isLoadingRooms by remember { mutableStateOf(false) }
+    var isLoadingRooms by remember { mutableStateOf(isSignedIn && !hasLoadedRoomsInitially && initialRooms.isEmpty()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     var activeRoomId by remember { mutableStateOf<String?>(null) }
@@ -199,10 +203,13 @@ fun ChatScreen(
         socialRepository.listChatRooms()
             .onSuccess { list ->
                 rooms = list
+                hasLoadedRooms = true
+                onRoomsLoaded(list)
                 onUnreadCountChanged(list.sumOf { it.unreadCount })
                 errorMessage = null
             }
             .onFailure { err ->
+                hasLoadedRooms = true
                 if (!silent) errorMessage = err.message ?: "Could not load chats."
             }
         isLoadingRooms = false
@@ -443,6 +450,14 @@ fun ChatScreen(
                         errorMessage = null
                         scope.launch { refreshRooms(silent = true) }
                     },
+                    onTitleClick = {
+                        if (isGroup && activeRoom != null) {
+                            scope.launch { loadFriends() }
+                            showGroupInfoModal = true
+                        } else if (!activeRoom?.peerUserId.isNullOrBlank()) {
+                            onOpenProfile(activeRoom!!.peerUserId!!)
+                        }
+                    },
                     showBottomDivider = true,
                     actions = {
                         if (isGroup && activeRoom != null) {
@@ -578,7 +593,7 @@ fun ChatScreen(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "Send a note or tap the music button to drop a track from your Archive.",
+                                    text = "Send a note or tap the music button to share a track.",
                                     style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
                                 )
                             }
@@ -846,8 +861,8 @@ fun ChatScreen(
                                 scope.launch { loadArchiveIfNeeded() }
                                 showTrackPicker = true
                             },
-                            icon = Icons.Rounded.LibraryMusic,
-                            contentDescription = "Attach track from Archive",
+                            icon = Icons.Rounded.MusicNote,
+                            contentDescription = "Attach a track",
                             size = 40.dp,
                             containerColor = if (attachedTrack != null) UndertoneAccentMuted else UndertoneSurfaceHigh,
                             tint = if (attachedTrack != null) UndertonePrimary else UndertoneTextSecondary,
@@ -1145,7 +1160,7 @@ fun ChatScreen(
                 }
 
                 when {
-                    isLoadingRooms && rooms.isEmpty() -> {
+                    (!hasLoadedRooms || isLoadingRooms) && rooms.isEmpty() -> {
                         item(key = "chat_loading") {
                             Box(
                                 contentAlignment = Alignment.Center,

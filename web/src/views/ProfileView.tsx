@@ -906,7 +906,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     onClick={() => setPickerMode('anthem')}
                   >
                     <Music size={14} />
-                    Pick song from Archive
+                    Pick a song
                   </button>
                 )}
               </div>

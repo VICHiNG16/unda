@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -438,7 +439,20 @@ fun FeedScreen(
                 ghostUntilLabel = if (isSignedIn && isGhostActive && isFocusMode) ghostUntilLabel else null,
                 onStopGhost = { scope.launch { settingsRepository.setGhostUntil(null) } },
                 showControls = isSignedIn,
+                showToggleMode = items.isNotEmpty(),
                 isFocusMode = isFocusMode,
+                onShareTrack = {
+                    composerTrack = null
+                    composerCaption = ""
+                    composerGroupId = null
+                    showPostComposer = true
+                    scope.launch {
+                        socialRepository?.listChatRooms()?.onSuccess { rooms ->
+                            groupRooms = rooms.filter { it.kind.equals("group", ignoreCase = true) }
+                        }
+                        loadArchiveForComposer()
+                    }
+                },
                 onToggleMode = {
                     viewMode = if (isFocusMode) "flux" else "focus"
                 },
@@ -1067,7 +1081,7 @@ fun FeedScreen(
                             modifier = Modifier.size(17.dp),
                         )
                         Text(
-                            text = "Pick a track from Archive",
+                            text = "Pick a track",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = UndertoneTextPrimary,
                                 fontWeight = FontWeight.Medium,
@@ -1592,7 +1606,9 @@ private fun OndaFeedHeader(
     ghostUntilLabel: String?,
     onStopGhost: () -> Unit,
     showControls: Boolean,
+    showToggleMode: Boolean = true,
     isFocusMode: Boolean,
+    onShareTrack: () -> Unit = {},
     onToggleMode: () -> Unit,
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
@@ -1694,14 +1710,40 @@ private fun OndaFeedHeader(
             }
 
             if (showControls) {
-                UndertoneCircleIconButton(
-                    onClick = onToggleMode,
-                    icon = if (isFocusMode) Icons.Rounded.ViewAgenda else Icons.Rounded.Album,
-                    contentDescription = if (isFocusMode) "Flux view" else "Focus view",
-                    containerColor = if (isFocusMode) UndertoneAccentMuted else UndertoneSurface,
-                    borderColor = Color.Transparent,
-                    tint = if (isFocusMode) UndertonePrimary else UndertoneTextSecondary,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                        .background(UndertoneAccentMuted)
+                        .clickable(onClick = onShareTrack)
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = UndertonePrimary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "Share",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = UndertonePrimary,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    )
+                }
+
+                if (showToggleMode) {
+                    UndertoneCircleIconButton(
+                        onClick = onToggleMode,
+                        icon = if (isFocusMode) Icons.Rounded.Layers else Icons.Rounded.Album,
+                        contentDescription = if (isFocusMode) "Flux view" else "Focus view",
+                        containerColor = if (isFocusMode) UndertoneAccentMuted else UndertoneSurface,
+                        borderColor = Color.Transparent,
+                        tint = if (isFocusMode) UndertonePrimary else UndertoneTextSecondary,
+                    )
+                }
 
                 UndertoneCircleIconButton(
                     onClick = onRefresh,

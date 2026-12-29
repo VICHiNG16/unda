@@ -4,12 +4,17 @@ import app.undertone.core.data.local.LocalListenDao
 import app.undertone.core.data.local.UserPreferencesDataSource
 import app.undertone.core.domain.repository.SocialRepository
 import app.undertone.core.model.AdminAppConfigState
+import app.undertone.core.model.AdminCatalogHealth
+import app.undertone.core.model.AdminDailyActivityPoint
 import app.undertone.core.model.AdminDashboardData
 import app.undertone.core.model.AdminDashboardMetrics
 import app.undertone.core.model.AdminFeedbackEntry
+import app.undertone.core.model.AdminLiveSessionEntry
 import app.undertone.core.model.AdminMatchReportEntry
 import app.undertone.core.model.AdminOpsAlertEntry
 import app.undertone.core.model.AdminRecentUserEntry
+import app.undertone.core.model.AdminStorageTelemetry
+import app.undertone.core.model.AdminTableStorageEntry
 import app.undertone.core.model.AnthemTrack
 import app.undertone.core.model.AppUpdateInfo
 import app.undertone.core.model.ChatMemberSummary
@@ -18,6 +23,7 @@ import app.undertone.core.model.ChatRoomSummary
 import app.undertone.core.model.FeedPostComment
 import app.undertone.core.model.FeedPostItem
 import app.undertone.core.model.FeedReactionSummary
+import app.undertone.core.model.PlatformStat
 import app.undertone.core.model.SharedProfileCard
 import app.undertone.core.model.TrackSummary
 import app.undertone.core.model.UserFeedbackItem
@@ -212,7 +218,7 @@ internal fun extractSha256FromText(text: String, preferredFileName: String? = nu
 
 class SocialRepositoryImpl(
     private val client: SupabaseClient?,
-    @Suppress("UNUSED_PARAMETER") private val prefs: UserPreferencesDataSource? = null,
+    private val prefs: UserPreferencesDataSource? = null,
     @Suppress("UNUSED_PARAMETER") private val localListenDao: LocalListenDao? = null,
 ) : SocialRepository {
 
@@ -785,18 +791,85 @@ class SocialRepositoryImpl(
         val mObj = root["metrics"]?.asObjectOrNull()
         val metrics = AdminDashboardMetrics(
             totalUsers = mObj?.get("total_users")?.primitiveIntOrNull() ?: 0,
+            newUsers7d = mObj?.get("new_users_7d")?.primitiveIntOrNull() ?: 0,
             active24h = mObj?.get("active_24h")?.primitiveIntOrNull() ?: 0,
             active7d = mObj?.get("active_7d")?.primitiveIntOrNull() ?: 0,
+            active30d = mObj?.get("active_30d")?.primitiveIntOrNull() ?: 0,
             liveNow = mObj?.get("live_now")?.primitiveIntOrNull() ?: 0,
             totalListens = mObj?.get("total_listens")?.primitiveIntOrNull() ?: 0,
+            listens24h = mObj?.get("listens_24h")?.primitiveIntOrNull() ?: 0,
+            listens7d = mObj?.get("listens_7d")?.primitiveIntOrNull() ?: 0,
             totalRooms = mObj?.get("total_rooms")?.primitiveIntOrNull() ?: 0,
             totalGroups = mObj?.get("total_groups")?.primitiveIntOrNull() ?: 0,
             totalMessages = mObj?.get("total_messages")?.primitiveIntOrNull() ?: 0,
+            messages24h = mObj?.get("messages_24h")?.primitiveIntOrNull() ?: 0,
+            messages7d = mObj?.get("messages_7d")?.primitiveIntOrNull() ?: 0,
             totalPosts = mObj?.get("total_posts")?.primitiveIntOrNull() ?: 0,
+            posts7d = mObj?.get("posts_7d")?.primitiveIntOrNull() ?: 0,
+            friendshipsCount = mObj?.get("friendships_count")?.primitiveIntOrNull() ?: 0,
             openFeedback = mObj?.get("open_feedback")?.primitiveIntOrNull() ?: 0,
             openAlerts = mObj?.get("open_alerts")?.primitiveIntOrNull() ?: 0,
             matchReportsCount = mObj?.get("match_reports_count")?.primitiveIntOrNull() ?: 0,
         )
+        val sObj = root["storage"]?.asObjectOrNull()
+        val catObj = sObj?.get("catalog")?.asObjectOrNull()
+        val tables = sObj?.get("tables")?.asArrayOrNull().orEmpty().mapNotNull { el ->
+            val o = el.asObjectOrNull() ?: return@mapNotNull null
+            val name = o["name"]?.primitiveStringOrNull() ?: return@mapNotNull null
+            AdminTableStorageEntry(
+                name = name,
+                bytes = o["bytes"]?.primitiveLongOrNull() ?: 0L,
+                rowCount = o["row_count"]?.primitiveIntOrNull() ?: 0,
+            )
+        }
+        val storage = AdminStorageTelemetry(
+            dbSizeBytes = sObj?.get("db_size_bytes")?.primitiveLongOrNull() ?: 0L,
+            dbLimitBytes = sObj?.get("db_limit_bytes")?.primitiveLongOrNull() ?: 524_288_000L,
+            mauLimit = sObj?.get("mau_limit")?.primitiveIntOrNull() ?: 50_000,
+            realtimeLimit = sObj?.get("realtime_limit")?.primitiveIntOrNull() ?: 200,
+            tables = tables,
+            catalog = AdminCatalogHealth(
+                tracks = catObj?.get("tracks")?.primitiveIntOrNull() ?: 0,
+                artists = catObj?.get("artists")?.primitiveIntOrNull() ?: 0,
+                albums = catObj?.get("albums")?.primitiveIntOrNull() ?: 0,
+                aliases = catObj?.get("aliases")?.primitiveIntOrNull() ?: 0,
+                queuePending = catObj?.get("queue_pending")?.primitiveIntOrNull() ?: 0,
+                queueFailed = catObj?.get("queue_failed")?.primitiveIntOrNull() ?: 0,
+                lastError = catObj?.get("last_error")?.primitiveStringOrNull(),
+            ),
+        )
+        val dailyActivity = root["daily_activity"]?.asArrayOrNull().orEmpty().mapNotNull { el ->
+            val o = el.asObjectOrNull() ?: return@mapNotNull null
+            val day = o["day"]?.primitiveStringOrNull() ?: return@mapNotNull null
+            AdminDailyActivityPoint(
+                day = day,
+                listens = o["listens"]?.primitiveIntOrNull() ?: 0,
+                activeUsers = o["active_users"]?.primitiveIntOrNull() ?: 0,
+                newUsers = o["new_users"]?.primitiveIntOrNull() ?: 0,
+            )
+        }
+        val platformSplit = root["platform_split"]?.asArrayOrNull().orEmpty().mapNotNull { el ->
+            val o = el.asObjectOrNull() ?: return@mapNotNull null
+            val app = o["source_app"]?.primitiveStringOrNull() ?: return@mapNotNull null
+            PlatformStat(
+                sourceApp = app,
+                plays = o["plays"]?.primitiveIntOrNull() ?: 0,
+            )
+        }
+        val liveSessions = root["live_sessions"]?.asArrayOrNull().orEmpty().mapNotNull { el ->
+            val o = el.asObjectOrNull() ?: return@mapNotNull null
+            val uid = o["user_id"]?.primitiveStringOrNull() ?: return@mapNotNull null
+            AdminLiveSessionEntry(
+                userId = uid,
+                username = o["username"]?.primitiveStringOrNull().orEmpty(),
+                displayName = o["display_name"]?.primitiveStringOrNull(),
+                title = o["title"]?.primitiveStringOrNull().orEmpty(),
+                artist = o["artist"]?.primitiveStringOrNull().orEmpty(),
+                sourceApp = o["source_app"]?.primitiveStringOrNull() ?: "other",
+                state = o["state"]?.primitiveIntOrNull() ?: 0,
+                updatedAtEpochMs = parseIsoEpochMs(o["updated_at"]?.primitiveStringOrNull()),
+            )
+        }
         val feedback = root["feedback"]?.asArrayOrNull().orEmpty().mapNotNull { el ->
             val o = el.asObjectOrNull() ?: return@mapNotNull null
             val id = o["id"]?.primitiveLongOrNull() ?: return@mapNotNull null
@@ -847,6 +920,8 @@ class SocialRepositoryImpl(
                 email = o["email"]?.primitiveStringOrNull().orEmpty(),
                 sharing = o["sharing"]?.primitiveIntOrNull() ?: 1,
                 createdAtEpochMs = parseIsoEpochMs(o["created_at"]?.primitiveStringOrNull()),
+                lastActiveEpochMs = parseIsoEpochMs(o["last_active_at"]?.primitiveStringOrNull()),
+                listenCount = o["listen_count"]?.primitiveIntOrNull() ?: 0,
             )
         }
         val cfgObj = root["app_config"]?.asObjectOrNull()
@@ -857,6 +932,10 @@ class SocialRepositoryImpl(
         )
         AdminDashboardData(
             metrics = metrics,
+            storage = storage,
+            dailyActivity = dailyActivity,
+            platformSplit = platformSplit,
+            liveSessions = liveSessions,
             feedback = feedback,
             matchReports = matchReports,
             opsAlerts = opsAlerts,
@@ -886,6 +965,12 @@ class SocialRepositoryImpl(
         Unit
     }.mapSocialError()
 
+    override suspend fun adminResolveAllOpsAlerts(): Result<Int> = runCatching {
+        val sb = requireClient()
+        val raw = sb.postgrest.rpc("admin_resolve_all_ops_alerts").data.trim()
+        raw.toIntOrNull() ?: 0
+    }.mapSocialError()
+
     override suspend fun adminUpdateAppConfig(
         minSupportedVersion: Int,
         killSwitch: Boolean,
@@ -902,6 +987,33 @@ class SocialRepositoryImpl(
                 } else {
                     put("p_kill_switch_message", killSwitchMessage.trim().take(300))
                 }
+            },
+        )
+        Unit
+    }.mapSocialError()
+
+    override suspend fun adminSimulateNowPlaying(
+        title: String,
+        artist: String,
+        sourceApp: String,
+        stateCode: Int,
+    ): Result<Unit> = runCatching {
+        val sb = requireClient()
+        val deviceId = prefs?.getOrCreateDeviceId() ?: java.util.UUID.randomUUID().toString()
+        val nextSeq = prefs?.nextDeviceSeq() ?: (System.currentTimeMillis() / 1000L)
+        sb.postgrest.rpc(
+            "publish_now_playing",
+            buildJsonObject {
+                put("p_title", title.trim())
+                put("p_artist", artist.trim())
+                put("p_duration_ms", 210_000)
+                put("p_position_ms", 0)
+                put("p_speed", 1.0)
+                put("p_state", stateCode)
+                put("p_source_app", sourceApp)
+                put("p_source_pkg", "app.unda.admin_test")
+                put("p_device_id", deviceId)
+                put("p_device_seq", nextSeq)
             },
         )
         Unit

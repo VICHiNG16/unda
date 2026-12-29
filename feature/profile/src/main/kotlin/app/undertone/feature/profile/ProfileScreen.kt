@@ -1986,7 +1986,7 @@ private fun CustomizeProfileModal(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = "Pick a song from Archive or custom",
+                                text = "Pick a song",
                                 style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextPrimary),
                             )
                         }
@@ -2008,7 +2008,7 @@ private fun CustomizeProfileModal(
                             ),
                         )
                         Text(
-                            text = "Pick from Archive",
+                            text = "Pick a track",
                             style = UndertoneMonoStyle.copy(
                                 fontSize = 10.sp,
                                 color = UndertonePrimary,
@@ -2018,7 +2018,7 @@ private fun CustomizeProfileModal(
                     }
                     if (favorites.isEmpty()) {
                         Text(
-                            text = "Tap \"Pick from Archive\" to pin up to 4 tracks.",
+                            text = "Tap \"Pick a track\" to pin up to 4 tracks.",
                             style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
                         )
                     } else {

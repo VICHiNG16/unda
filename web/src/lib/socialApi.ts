@@ -14,7 +14,9 @@ import {
   FeedPostComment,
   FeedReactionSummary,
   GITHUB_REPO,
+  normalizePlatformId,
   SharedProfileCard,
+  StreamingPlatformId,
   TrackJson,
   TrackSummary,
   VibeEmoji,
@@ -664,6 +666,12 @@ export async function getAdminDashboard(): Promise<AdminDashboardData> {
   if (error || !data) throw new Error(mapAuthError(error));
   const root = data as Record<string, unknown>;
   const m = (root.metrics ?? {}) as Record<string, unknown>;
+  const s = (root.storage ?? {}) as Record<string, unknown>;
+  const cat = (s.catalog ?? {}) as Record<string, unknown>;
+  const tbls = Array.isArray(s.tables) ? s.tables : [];
+  const daily = Array.isArray(root.daily_activity) ? root.daily_activity : [];
+  const ps = Array.isArray(root.platform_split) ? root.platform_split : [];
+  const ls = Array.isArray(root.live_sessions) ? root.live_sessions : [];
   const cfg = (root.app_config ?? {}) as Record<string, unknown>;
   const fb = Array.isArray(root.feedback) ? root.feedback : [];
   const mr = Array.isArray(root.match_reports) ? root.match_reports : [];
@@ -672,18 +680,78 @@ export async function getAdminDashboard(): Promise<AdminDashboardData> {
   return {
     metrics: {
       totalUsers: Number(m.total_users ?? 0),
+      newUsers7d: Number(m.new_users_7d ?? 0),
       active24h: Number(m.active_24h ?? 0),
       active7d: Number(m.active_7d ?? 0),
+      active30d: Number(m.active_30d ?? 0),
       liveNow: Number(m.live_now ?? 0),
       totalListens: Number(m.total_listens ?? 0),
+      listens24h: Number(m.listens_24h ?? 0),
+      listens7d: Number(m.listens_7d ?? 0),
       totalRooms: Number(m.total_rooms ?? 0),
       totalGroups: Number(m.total_groups ?? 0),
       totalMessages: Number(m.total_messages ?? 0),
+      messages24h: Number(m.messages_24h ?? 0),
+      messages7d: Number(m.messages_7d ?? 0),
       totalPosts: Number(m.total_posts ?? 0),
+      posts7d: Number(m.posts_7d ?? 0),
+      friendshipsCount: Number(m.friendships_count ?? 0),
       openFeedback: Number(m.open_feedback ?? 0),
       openAlerts: Number(m.open_alerts ?? 0),
       matchReportsCount: Number(m.match_reports_count ?? 0),
     },
+    storage: {
+      dbSizeBytes: Number(s.db_size_bytes ?? 0),
+      dbLimitBytes: Number(s.db_limit_bytes ?? 524_288_000),
+      mauLimit: Number(s.mau_limit ?? 50_000),
+      realtimeLimit: Number(s.realtime_limit ?? 200),
+      tables: tbls.map((item) => {
+        const o = item as Record<string, unknown>;
+        return {
+          name: String(o.name ?? ''),
+          bytes: Number(o.bytes ?? 0),
+          rowCount: Number(o.row_count ?? 0),
+        };
+      }),
+      catalog: {
+        tracks: Number(cat.tracks ?? 0),
+        artists: Number(cat.artists ?? 0),
+        albums: Number(cat.albums ?? 0),
+        aliases: Number(cat.aliases ?? 0),
+        queuePending: Number(cat.queue_pending ?? 0),
+        queueFailed: Number(cat.queue_failed ?? 0),
+        lastError: (cat.last_error as string | null) ?? null,
+      },
+    },
+    dailyActivity: daily.map((item) => {
+      const o = item as Record<string, unknown>;
+      return {
+        day: String(o.day ?? ''),
+        listens: Number(o.listens ?? 0),
+        activeUsers: Number(o.active_users ?? 0),
+        newUsers: Number(o.new_users ?? 0),
+      };
+    }),
+    platformSplit: ps.map((item) => {
+      const o = item as Record<string, unknown>;
+      return {
+        sourceApp: normalizePlatformId(String(o.source_app ?? 'other')),
+        plays: Number(o.plays ?? 0),
+      };
+    }),
+    liveSessions: ls.map((item) => {
+      const o = item as Record<string, unknown>;
+      return {
+        userId: String(o.user_id ?? ''),
+        username: String(o.username ?? ''),
+        displayName: (o.display_name as string | null) ?? null,
+        title: String(o.title ?? ''),
+        artist: String(o.artist ?? ''),
+        sourceApp: normalizePlatformId(String(o.source_app ?? 'other')),
+        state: Number(o.state ?? 0),
+        updatedAt: String(o.updated_at ?? ''),
+      };
+    }),
     feedback: fb.map((item) => {
       const o = item as Record<string, unknown>;
       return {
@@ -730,6 +798,8 @@ export async function getAdminDashboard(): Promise<AdminDashboardData> {
         email: String(o.email ?? ''),
         sharing: Number(o.sharing ?? 1),
         createdAt: String(o.created_at ?? ''),
+        lastActiveAt: (o.last_active_at as string | null) ?? null,
+        listenCount: Number(o.listen_count ?? 0),
       };
     }),
     appConfig: {
@@ -755,6 +825,39 @@ export async function adminResolveOpsAlert(alertId: number): Promise<boolean> {
   const { data, error } = await supabase.rpc('admin_resolve_ops_alert', { p_alert_id: alertId });
   if (error) throw new Error(mapAuthError(error));
   return Boolean(data);
+}
+
+export async function adminResolveAllOpsAlerts(): Promise<number> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('admin_resolve_all_ops_alerts');
+  if (error) throw new Error(mapAuthError(error));
+  return Number(data ?? 0);
+}
+
+export async function adminSimulateNowPlaying(params: {
+  title: string;
+  artist: string;
+  sourceApp?: StreamingPlatformId;
+  stateCode?: number;
+}): Promise<void> {
+  if (!supabase) throw new Error('Server not configured.');
+  const deviceId = localStorage.getItem('ut_web_device_id') ?? crypto.randomUUID();
+  localStorage.setItem('ut_web_device_id', deviceId);
+  const nextSeq = Number(localStorage.getItem('ut_web_device_seq') ?? '0') + 1;
+  localStorage.setItem('ut_web_device_seq', String(nextSeq));
+  const { error } = await supabase.rpc('publish_now_playing', {
+    p_title: params.title.trim(),
+    p_artist: params.artist.trim(),
+    p_duration_ms: 210_000,
+    p_position_ms: 0,
+    p_speed: 1.0,
+    p_state: params.stateCode ?? 1,
+    p_source_app: params.sourceApp ?? 'spotify',
+    p_source_pkg: 'app.unda.admin_test',
+    p_device_id: deviceId,
+    p_device_seq: nextSeq,
+  });
+  if (error) throw new Error(mapAuthError(error));
 }
 
 export async function adminUpdateAppConfig(params: AdminAppConfigState): Promise<AdminAppConfigState> {

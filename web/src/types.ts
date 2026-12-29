@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.9.1';
+export const APP_VERSION = '0.9.2';
 export const GITHUB_REPO = 'VICHiNG16/unda';
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
 
@@ -350,17 +350,68 @@ export interface SharedProfileCard {
 
 export interface AdminDashboardMetrics {
   totalUsers: number;
+  newUsers7d: number;
   active24h: number;
   active7d: number;
+  active30d: number;
   liveNow: number;
   totalListens: number;
+  listens24h: number;
+  listens7d: number;
   totalRooms: number;
   totalGroups: number;
   totalMessages: number;
+  messages24h: number;
+  messages7d: number;
   totalPosts: number;
+  posts7d: number;
+  friendshipsCount: number;
   openFeedback: number;
   openAlerts: number;
   matchReportsCount: number;
+}
+
+export interface AdminTableStorageEntry {
+  name: string;
+  bytes: number;
+  rowCount: number;
+}
+
+export interface AdminCatalogHealth {
+  tracks: number;
+  artists: number;
+  albums: number;
+  aliases: number;
+  queuePending: number;
+  queueFailed: number;
+  lastError?: string | null;
+}
+
+export interface AdminStorageTelemetry {
+  dbSizeBytes: number;
+  dbLimitBytes: number;
+  mauLimit: number;
+  realtimeLimit: number;
+  tables: AdminTableStorageEntry[];
+  catalog: AdminCatalogHealth;
+}
+
+export interface AdminDailyActivityPoint {
+  day: string;
+  listens: number;
+  activeUsers: number;
+  newUsers: number;
+}
+
+export interface AdminLiveSessionEntry {
+  userId: string;
+  username: string;
+  displayName?: string | null;
+  title: string;
+  artist: string;
+  sourceApp: StreamingPlatformId;
+  state: number;
+  updatedAt: string;
 }
 
 export interface AdminFeedbackEntry {
@@ -401,6 +452,8 @@ export interface AdminRecentUserEntry {
   email: string;
   sharing: number;
   createdAt: string;
+  lastActiveAt?: string | null;
+  listenCount: number;
 }
 
 export interface AdminAppConfigState {
@@ -411,6 +464,10 @@ export interface AdminAppConfigState {
 
 export interface AdminDashboardData {
   metrics: AdminDashboardMetrics;
+  storage: AdminStorageTelemetry;
+  dailyActivity: AdminDailyActivityPoint[];
+  platformSplit: PlatformStat[];
+  liveSessions: AdminLiveSessionEntry[];
   feedback: AdminFeedbackEntry[];
   matchReports: AdminMatchReportEntry[];
   opsAlerts: AdminOpsAlertEntry[];

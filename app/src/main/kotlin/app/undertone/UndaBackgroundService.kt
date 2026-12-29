@@ -363,5 +363,56 @@ class UndaBackgroundService : Service(), KoinComponent {
                 }
             }
         }
+
+        fun postTestMessageNotification(context: Context) {
+            ensureChannels(context)
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pi = PendingIntent.getActivity(
+                context,
+                9901,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle("[Test] New message")
+                .setContentText("Push notifications for messages are working on this device.")
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setContentIntent(pi)
+                .build()
+            runCatching {
+                NotificationManagerCompat.from(context).notify(9901, notification)
+            }
+        }
+
+        fun postTestFriendRequestNotification(context: Context) {
+            ensureChannels(context)
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_FRIENDS_REQUESTS, true)
+            }
+            val pi = PendingIntent.getActivity(
+                context,
+                9902,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_FRIEND_REQUESTS)
+                .setSmallIcon(android.R.drawable.stat_notify_more)
+                .setContentTitle("[Test] New friend request")
+                .setContentText("@unda_tester wants to connect on Unda")
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+                .setContentIntent(pi)
+                .build()
+            runCatching {
+                NotificationManagerCompat.from(context).notify(9902, notification)
+            }
+        }
     }
 }

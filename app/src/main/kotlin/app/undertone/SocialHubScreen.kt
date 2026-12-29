@@ -53,6 +53,7 @@ import app.undertone.core.domain.repository.FeedRepository
 import app.undertone.core.domain.repository.FriendsRepository
 import app.undertone.core.domain.repository.SettingsRepository
 import app.undertone.core.domain.repository.SocialRepository
+import app.undertone.core.model.ChatRoomSummary
 import app.undertone.core.model.FeedDisplayStatus
 import app.undertone.core.model.FeedItem
 import app.undertone.core.model.FriendRequestItem
@@ -113,6 +114,8 @@ fun SocialHubScreen(
     var isConversationOpen by remember { mutableStateOf(false) }
     var friends by remember { mutableStateOf<List<FriendSummary>>(emptyList()) }
     var requests by remember { mutableStateOf<List<FriendRequestItem>>(emptyList()) }
+    var cachedRooms by remember { mutableStateOf<List<ChatRoomSummary>>(emptyList()) }
+    var hasLoadedRooms by remember { mutableStateOf(false) }
     var feedByUser by remember { mutableStateOf<Map<String, FeedItem>>(emptyMap()) }
     var openingRoomId by remember { mutableStateOf<String?>(null) }
 
@@ -125,6 +128,8 @@ fun SocialHubScreen(
         if (!isSignedIn) {
             friends = emptyList()
             requests = emptyList()
+            cachedRooms = emptyList()
+            hasLoadedRooms = false
             feedByUser = emptyMap()
             onRequestsCountChanged(0)
             return
@@ -544,6 +549,12 @@ fun SocialHubScreen(
                     newGroupTrigger = newGroupTrigger,
                     newMessageTrigger = newMessageTrigger,
                     refreshTrigger = refreshTrigger,
+                    initialRooms = cachedRooms,
+                    hasLoadedRoomsInitially = hasLoadedRooms,
+                    onRoomsLoaded = { loaded ->
+                        cachedRooms = loaded
+                        hasLoadedRooms = true
+                    },
                     topContent = hubTopContent,
                 )
             } else {

@@ -546,7 +546,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <Music size={22} color="var(--primary)" />
               <div className="bold">Say hi or drop a track</div>
               <div className="small muted" style={{ maxWidth: 260, textAlign: 'center' }}>
-                Tap the music note below to attach a playable 30-second track card from your archive.
+                Tap the music note below to attach a playable 30-second track card.
               </div>
             </div>
           ) : (
@@ -633,7 +633,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <button
               type="button"
               className={`icon-btn surface ${draftTrack ? 'active' : ''}`}
-              aria-label="Attach track from archive"
+              aria-label="Attach a track"
               title="Attach track"
               onClick={() => setShowTrackPicker(true)}
             >
@@ -936,7 +936,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       )}
 
-      {filteredRooms.length === 0 ? (
+      {roomsLoading && rooms.length === 0 ? (
+        <div className="card" style={{ padding: 36, alignItems: 'center', justifyContent: 'center' }}>
+          <Loader2 size={22} className="spin" color="var(--primary)" />
+        </div>
+      ) : filteredRooms.length === 0 ? (
           <div className="card" style={{ padding: 22, gap: 12 }}>
             <MessageCircle size={20} color="var(--primary)" />
             <div className="col" style={{ gap: 4 }}>

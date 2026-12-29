@@ -125,5 +125,7 @@ interface SocialRepository {
     suspend fun getAdminDashboard(): Result<AdminDashboardData>
     suspend fun adminUpdateFeedbackStatus(feedbackId: Long, status: String): Result<Unit>
     suspend fun adminResolveOpsAlert(alertId: Long): Result<Unit>
+    suspend fun adminResolveAllOpsAlerts(): Result<Int>
     suspend fun adminUpdateAppConfig(minSupportedVersion: Int, killSwitch: Boolean, killSwitchMessage: String? = null): Result<Unit>
+    suspend fun adminSimulateNowPlaying(title: String, artist: String, sourceApp: String = "spotify", stateCode: Int = 1): Result<Unit>
 }

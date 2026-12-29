@@ -133,6 +133,7 @@ fun UndertoneHeader(
     showStatusDot: Boolean = isLive,
     onBack: (() -> Unit)? = null,
     backContentDescription: String = "Back",
+    onTitleClick: (() -> Unit)? = null,
     showBottomDivider: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -161,7 +162,20 @@ fun UndertoneHeader(
                 Spacer(Modifier.width(12.dp))
             }
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (onTitleClick != null) {
+                            Modifier
+                                .clip(RoundedCornerShape(UndertoneRadius.Sm))
+                                .clickable(onClick = onTitleClick)
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
                 Text(
                     text = title,
                     style = UndertoneDisplayStyle,

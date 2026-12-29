@@ -1022,7 +1022,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 onClick={() => setShowComposerPicker(true)}
               >
                 <Music size={15} />
-                Pick track from Archive
+                Pick a track
               </button>
             )}
 
