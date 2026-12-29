@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Bell,
+  BellOff,
   Check,
   ChevronDown,
   ChevronRight,
@@ -15,15 +17,18 @@ import {
   MessageSquarePlus,
   RefreshCw,
   Send,
+  ShieldCheck,
   Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
 import {
+  AdminDashboardData,
   APP_VERSION,
   AppReleaseInfo,
   FeedbackCategory,
   FeedbackEntry,
+  FeedbackStatus,
   GITHUB_RELEASES_URL,
   PLATFORMS,
   StreamingPlatformId,
@@ -32,8 +37,13 @@ import {
 } from '../types';
 import { mapAuthError, supabase } from '../lib/supabase';
 import {
+  adminResolveOpsAlert,
+  adminUpdateAppConfig,
+  adminUpdateFeedbackStatus,
   checkForLatestRelease,
+  checkIsAdmin,
   formatShortRelativeTime,
+  getAdminDashboard,
   listMyFeedback,
   reloadLatestWebBuild,
   submitFeedback,
@@ -110,6 +120,78 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [notesExpanded, setNotesExpanded] = useState(false);
   const [shaCopied, setShaCopied] = useState(false);
+
+  // Web Notifications state
+  const [notifEnabled, setNotifEnabled] = useState(
+    () => localStorage.getItem('ut_web_notifications') === '1',
+  );
+  const notifSupported = typeof window !== 'undefined' && 'Notification' in window;
+  const [notifPermission, setNotifPermission] = useState<string>(
+    () => (notifSupported ? Notification.permission : 'denied'),
+  );
+
+  // Developer Admin state
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [adminTab, setAdminTab] = useState<'stats' | 'feedback' | 'alerts' | 'config'>('stats');
+  const [adminData, setAdminData] = useState<AdminDashboardData | null>(null);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [adminBusy, setAdminBusy] = useState<string | null>(null);
+  const [cfgMinVersion, setCfgMinVersion] = useState('1');
+  const [cfgKillSwitch, setCfgKillSwitch] = useState(false);
+  const [cfgKillMsg, setCfgKillMsg] = useState('');
+
+  useEffect(() => {
+    if (!currentUser) {
+      setIsAdmin(false);
+      return;
+    }
+    checkIsAdmin().then(setIsAdmin).catch(() => setIsAdmin(false));
+  }, [currentUser?.id]);
+
+  async function loadAdminData() {
+    setAdminLoading(true);
+    setAdminError(null);
+    try {
+      const data = await getAdminDashboard();
+      setAdminData(data);
+      setCfgMinVersion(String(data.appConfig.minSupportedVersion));
+      setCfgKillSwitch(data.appConfig.killSwitch);
+      setCfgKillMsg(data.appConfig.killSwitchMessage ?? '');
+    } catch (err) {
+      setAdminError(String((err as Error)?.message ?? err));
+    } finally {
+      setAdminLoading(false);
+    }
+  }
+
+  async function toggleBrowserNotifications() {
+    if (!notifSupported) {
+      onNotify('Browser notifications are not supported here.', true);
+      return;
+    }
+    if (notifEnabled) {
+      localStorage.setItem('ut_web_notifications', '0');
+      setNotifEnabled(false);
+      onNotify('Browser notifications muted.');
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+    }
+    if (perm === 'granted') {
+      localStorage.setItem('ut_web_notifications', '1');
+      setNotifEnabled(true);
+      onNotify('Browser notifications enabled.');
+    } else {
+      localStorage.setItem('ut_web_notifications', '0');
+      setNotifEnabled(false);
+      onNotify('Notification permission denied in browser.', true);
+    }
+  }
 
   useEffect(() => {
     setDisplayName(currentUser?.displayName ?? '');
@@ -690,6 +772,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
 
+        {/* NOTIFICATIONS */}
+        <section className="setting-group">
+          <div className="setting-group-header">
+            <span className="setting-group-title">NOTIFICATIONS</span>
+            <span className="mono-meta muted">
+              {notifEnabled && notifPermission === 'granted' ? 'ON' : 'OFF'}
+            </span>
+          </div>
+          <div className="setting-card">
+            <div className="setting-row">
+              <div className="row" style={{ gap: 10 }}>
+                {notifEnabled && notifPermission === 'granted'
+                  ? <Bell size={16} color="var(--primary)" />
+                  : <BellOff size={16} color="var(--text-muted)" />}
+                <div className="col">
+                  <span className="small semibold">Browser notifications</span>
+                  <span className="tiny muted">
+                    {!notifSupported
+                      ? 'Unavailable in this browser'
+                      : notifPermission === 'denied'
+                      ? 'Blocked in browser site settings'
+                      : 'Alerts for friend requests and messages when tab is hidden'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${notifEnabled && notifPermission === 'granted' ? 'on' : ''}`}
+                aria-label="Toggle browser notifications"
+                aria-pressed={notifEnabled && notifPermission === 'granted'}
+                disabled={!notifSupported}
+                onClick={toggleBrowserNotifications}
+              />
+            </div>
+          </div>
+        </section>
+
         {/* ACCOUNT & DATA */}
         <section className="setting-group">
           <div className="setting-group-header">
@@ -773,7 +892,286 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
         </section>
+
+        {/* DEVELOPER (admins only) */}
+        {isAdmin && (
+          <section className="setting-group">
+            <div className="setting-group-header">
+              <span className="setting-group-title">DEVELOPER</span>
+              <span className="mono-meta" style={{ color: 'var(--primary)' }}>ADMIN</span>
+            </div>
+            <div className="setting-card">
+              <button
+                type="button"
+                className="setting-row setting-row-btn"
+                onClick={() => {
+                  setAdminOpen(true);
+                  loadAdminData();
+                }}
+              >
+                <div className="row" style={{ gap: 10 }}>
+                  <ShieldCheck size={16} color="var(--primary)" />
+                  <div className="col">
+                    <span className="small semibold">Developer Dashboard</span>
+                    <span className="tiny muted">Metrics, feedback inbox, alerts, users & remote config</span>
+                  </div>
+                </div>
+                <ChevronRight size={15} color="var(--text-tertiary)" />
+              </button>
+            </div>
+          </section>
+        )}
       </main>
+
+      {/* Developer Admin Modal */}
+      {adminOpen && (
+        <div className="modal-backdrop" onClick={() => setAdminOpen(false)}>
+          <div
+            className="modal-card"
+            style={{ maxWidth: 560, maxHeight: '85vh', overflowY: 'auto' }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Developer Dashboard"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="row-between">
+              <div className="col" style={{ gap: 2 }}>
+                <span className="mono-label" style={{ color: 'var(--primary)' }}>DEVELOPER</span>
+                <h3 className="modal-title">Admin Dashboard</h3>
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="icon-btn surface"
+                  aria-label="Refresh dashboard"
+                  disabled={adminLoading}
+                  onClick={loadAdminData}
+                >
+                  <RefreshCw size={14} className={adminLoading ? 'spin' : ''} />
+                </button>
+                <button type="button" className="icon-btn surface" aria-label="Close" onClick={() => setAdminOpen(false)}>
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="segmented">
+              {(['stats', 'feedback', 'alerts', 'config'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={adminTab === t ? 'active' : ''}
+                  onClick={() => setAdminTab(t)}
+                >
+                  {t[0].toUpperCase() + t.slice(1)}
+                </button>
+              ))}
+            </div>
+
+            {adminError && (
+              <div className="card card-error" style={{ padding: 10 }}>
+                <span className="tiny" style={{ color: 'var(--error)' }}>{adminError}</span>
+              </div>
+            )}
+
+            {adminLoading && !adminData ? (
+              <div className="row" style={{ gap: 8, padding: '16px 0' }}>
+                <Loader2 size={15} className="spin" color="var(--primary)" />
+                <span className="small muted">Loading metrics...</span>
+              </div>
+            ) : adminData ? (
+              <>
+                {adminTab === 'stats' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                    {[
+                      ['Users', adminData.metrics.totalUsers, `${adminData.metrics.active24h} active 24h`],
+                      ['Live now', adminData.metrics.liveNow, `${adminData.metrics.active7d} active 7d`],
+                      ['Listens', adminData.metrics.totalListens, `${adminData.metrics.totalPosts} posts`],
+                      ['Messages', adminData.metrics.totalMessages, `${adminData.metrics.totalRooms} rooms · ${adminData.metrics.totalGroups} groups`],
+                      ['Open feedback', adminData.metrics.openFeedback, `${adminData.feedback.length} recent`],
+                      ['Open alerts', adminData.metrics.openAlerts, `${adminData.metrics.matchReportsCount} match reports`],
+                    ].map(([label, value, sub]) => (
+                      <div key={String(label)} className="card" style={{ padding: 12, gap: 2 }}>
+                        <span className="mono-label tertiary">{String(label).toUpperCase()}</span>
+                        <span style={{ fontSize: 22, fontWeight: 600, color: 'var(--primary)' }}>{value}</span>
+                        <span className="tiny muted">{sub}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {adminTab === 'feedback' && (
+                  <div className="col" style={{ gap: 8 }}>
+                    {adminData.feedback.length === 0 ? (
+                      <div className="small muted">No feedback submitted yet.</div>
+                    ) : adminData.feedback.map((entry) => (
+                      <div key={entry.id} className="card" style={{ padding: 12, gap: 8 }}>
+                        <div className="row-between" style={{ gap: 8 }}>
+                          <span className="mono-meta" style={{ color: 'var(--primary)' }}>
+                            @{entry.username} · {entry.category.toUpperCase()}{entry.rating ? ` · ${entry.rating}/5` : ''}
+                          </span>
+                          <span className="tiny muted">{formatShortRelativeTime(entry.createdAt)}</span>
+                        </div>
+                        <div className="small" style={{ lineHeight: 1.45 }}>{entry.message}</div>
+                        <div className="chip-row">
+                          {(['new', 'reviewed', 'planned', 'resolved'] as FeedbackStatus[]).map((st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              className={`chip ${entry.status === st ? 'selected' : ''}`}
+                              disabled={adminBusy !== null}
+                              onClick={async () => {
+                                if (entry.status === st) return;
+                                setAdminBusy(`fb-${entry.id}`);
+                                try {
+                                  await adminUpdateFeedbackStatus(entry.id, st);
+                                  await loadAdminData();
+                                } catch (err) {
+                                  onNotify(String((err as Error)?.message ?? err), true);
+                                } finally {
+                                  setAdminBusy(null);
+                                }
+                              }}
+                            >
+                              {st[0].toUpperCase() + st.slice(1)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {adminTab === 'alerts' && (
+                  <div className="col" style={{ gap: 10 }}>
+                    <span className="mono-label tertiary">OPS ALERTS ({adminData.opsAlerts.length})</span>
+                    {adminData.opsAlerts.length === 0 ? (
+                      <div className="small muted">No ops alerts.</div>
+                    ) : adminData.opsAlerts.map((alert) => (
+                      <div key={alert.id} className="card" style={{ padding: 12 }}>
+                        <div className="row-between" style={{ gap: 8 }}>
+                          <div className="col" style={{ gap: 2, minWidth: 0 }}>
+                            <span
+                              className="mono-meta"
+                              style={{ color: alert.resolved ? 'var(--text-tertiary)' : 'var(--warning)' }}
+                            >
+                              {alert.kind.toUpperCase()} · {alert.resolved ? 'RESOLVED' : 'OPEN'}
+                            </span>
+                            <span className="small">{alert.message}</span>
+                          </div>
+                          {!alert.resolved && (
+                            <button
+                              type="button"
+                              className="btn btn-sage-soft btn-sm"
+                              disabled={adminBusy !== null}
+                              onClick={async () => {
+                                setAdminBusy(`al-${alert.id}`);
+                                try {
+                                  await adminResolveOpsAlert(alert.id);
+                                  await loadAdminData();
+                                } catch (err) {
+                                  onNotify(String((err as Error)?.message ?? err), true);
+                                } finally {
+                                  setAdminBusy(null);
+                                }
+                              }}
+                            >
+                              Resolve
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+
+                    <span className="mono-label tertiary" style={{ marginTop: 6 }}>
+                      MATCH REPORTS ({adminData.matchReports.length})
+                    </span>
+                    {adminData.matchReports.map((mr) => (
+                      <div key={mr.id} className="card" style={{ padding: 10, gap: 2 }}>
+                        <span className="small semibold">{mr.rawTitle} — {mr.rawArtist}</span>
+                        <span className="tiny muted">@{mr.reporterUsername}{mr.note ? ` · ${mr.note}` : ''}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {adminTab === 'config' && (
+                  <div className="col" style={{ gap: 12 }}>
+                    <div className="card" style={{ padding: 12, gap: 10 }}>
+                      <span className="mono-label" style={{ color: 'var(--primary)' }}>REMOTE CONFIG</span>
+                      <div>
+                        <label className="label-txt" htmlFor="adm-min-ver">Minimum supported version code</label>
+                        <input
+                          id="adm-min-ver"
+                          className="input"
+                          type="number"
+                          min={1}
+                          value={cfgMinVersion}
+                          onChange={(e) => setCfgMinVersion(e.target.value)}
+                        />
+                      </div>
+                      <div className="row-between">
+                        <span className="small semibold">Kill switch</span>
+                        <button
+                          type="button"
+                          className={`toggle ${cfgKillSwitch ? 'on' : ''}`}
+                          aria-label="Toggle kill switch"
+                          aria-pressed={cfgKillSwitch}
+                          onClick={() => setCfgKillSwitch((v) => !v)}
+                        />
+                      </div>
+                      <div>
+                        <label className="label-txt" htmlFor="adm-kill-msg">Kill switch message</label>
+                        <textarea
+                          id="adm-kill-msg"
+                          className="input"
+                          style={{ minHeight: 60, resize: 'vertical' }}
+                          maxLength={300}
+                          value={cfgKillMsg}
+                          onChange={(e) => setCfgKillMsg(e.target.value)}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={adminBusy !== null}
+                        onClick={async () => {
+                          setAdminBusy('cfg');
+                          try {
+                            await adminUpdateAppConfig({
+                              minSupportedVersion: Math.max(1, Number(cfgMinVersion) || 1),
+                              killSwitch: cfgKillSwitch,
+                              killSwitchMessage: cfgKillMsg.trim() || null,
+                            });
+                            onNotify('Remote config saved.');
+                            await loadAdminData();
+                          } catch (err) {
+                            onNotify(String((err as Error)?.message ?? err), true);
+                          } finally {
+                            setAdminBusy(null);
+                          }
+                        }}
+                      >
+                        {adminBusy === 'cfg' ? 'Saving...' : 'Save config'}
+                      </button>
+                    </div>
+
+                    <span className="mono-label tertiary">RECENT USERS ({adminData.recentUsers.length})</span>
+                    <div className="col" style={{ gap: 6 }}>
+                      {adminData.recentUsers.map((u) => (
+                        <div key={u.id} className="card" style={{ padding: 10, gap: 2 }}>
+                          <span className="small semibold">{u.displayName || u.username} (@{u.username})</span>
+                          <span className="tiny muted font-mono">{u.email || u.id}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
 
       {/* Send Feedback Modal */}
       {fbModalOpen && (

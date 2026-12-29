@@ -1,4 +1,6 @@
 import {
+  AdminAppConfigState,
+  AdminDashboardData,
   AnthemTrack,
   APP_VERSION,
   AppReleaseInfo,
@@ -12,6 +14,7 @@ import {
   FeedPostComment,
   FeedReactionSummary,
   GITHUB_REPO,
+  SharedProfileCard,
   TrackJson,
   TrackSummary,
   VibeEmoji,
@@ -97,6 +100,44 @@ export async function lookupPublicArtwork(artist: string, title: string): Promis
     };
   } catch {
     return {};
+  }
+}
+
+export async function searchPublicTracks(query: string, signal?: AbortSignal): Promise<TrackSummary[]> {
+  const term = query.trim();
+  if (term.length < 2) return [];
+  try {
+    const res = await fetch(
+      `https://itunes.apple.com/search?entity=song&limit=15&term=${encodeURIComponent(term)}`,
+      { signal },
+    );
+    if (!res.ok) return [];
+    const json = await res.json();
+    const results = Array.isArray(json?.results) ? json.results : [];
+    const seen = new Set<string>();
+    const out: TrackSummary[] = [];
+    for (const hit of results) {
+      const title = typeof hit.trackName === 'string' ? hit.trackName.trim() : '';
+      const artist = typeof hit.artistName === 'string' ? hit.artistName.trim() : '';
+      if (!title || !artist) continue;
+      const key = `${artist.toLowerCase()}::${title.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const art100 = typeof hit.artworkUrl100 === 'string' ? hit.artworkUrl100 : null;
+      out.push({
+        id: null,
+        title,
+        artist,
+        album: typeof hit.collectionName === 'string' ? hit.collectionName : null,
+        coverUrl: art100 ? art100.replace(/100x100bb/i, '300x300bb') : null,
+        durationMs: typeof hit.trackTimeMillis === 'number' ? hit.trackTimeMillis : null,
+        itunesId: typeof hit.trackId === 'number' ? hit.trackId : null,
+        itunesTrackUrl: typeof hit.trackViewUrl === 'string' ? hit.trackViewUrl : null,
+      });
+    }
+    return out;
+  } catch {
+    return [];
   }
 }
 
@@ -584,4 +625,150 @@ export function formatDateDivider(iso: string): string {
   yesterday.setDate(now.getDate() - 1);
   if (sameDay(d, yesterday)) return 'YESTERDAY';
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
+}
+
+// ── Shareable Profile Links ──────────────────────────────────────────────────
+
+export async function getProfileByUsername(username: string): Promise<SharedProfileCard> {
+  if (!supabase) throw new Error('Server not configured.');
+  const cleaned = username.trim().replace(/^@+/, '');
+  const { data, error } = await supabase.rpc('get_profile_by_username', { p_username: cleaned });
+  if (error || !data) throw new Error(mapAuthError(error));
+  const raw = data as Record<string, unknown>;
+  const req = String(raw.request_status ?? 'none');
+  return {
+    id: String(raw.id ?? ''),
+    username: String(raw.username ?? cleaned),
+    displayName: (raw.display_name as string | null) ?? null,
+    bio: String(raw.bio ?? ''),
+    anthemTrack: jsonToAnthem(raw.anthem_track),
+    favoriteTracks: jsonToTrackList(raw.favorite_tracks),
+    isSelf: Boolean(raw.is_self),
+    isFriend: Boolean(raw.is_friend),
+    requestStatus: req === 'outgoing' || req === 'incoming' ? req : 'none',
+  };
+}
+
+// ── Admin / Developer Dashboard ──────────────────────────────────────────────
+
+export async function checkIsAdmin(): Promise<boolean> {
+  if (!supabase) return false;
+  const { data, error } = await supabase.rpc('is_admin');
+  if (error) return false;
+  return Boolean(data);
+}
+
+export async function getAdminDashboard(): Promise<AdminDashboardData> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('get_admin_dashboard');
+  if (error || !data) throw new Error(mapAuthError(error));
+  const root = data as Record<string, unknown>;
+  const m = (root.metrics ?? {}) as Record<string, unknown>;
+  const cfg = (root.app_config ?? {}) as Record<string, unknown>;
+  const fb = Array.isArray(root.feedback) ? root.feedback : [];
+  const mr = Array.isArray(root.match_reports) ? root.match_reports : [];
+  const oa = Array.isArray(root.ops_alerts) ? root.ops_alerts : [];
+  const ru = Array.isArray(root.recent_users) ? root.recent_users : [];
+  return {
+    metrics: {
+      totalUsers: Number(m.total_users ?? 0),
+      active24h: Number(m.active_24h ?? 0),
+      active7d: Number(m.active_7d ?? 0),
+      liveNow: Number(m.live_now ?? 0),
+      totalListens: Number(m.total_listens ?? 0),
+      totalRooms: Number(m.total_rooms ?? 0),
+      totalGroups: Number(m.total_groups ?? 0),
+      totalMessages: Number(m.total_messages ?? 0),
+      totalPosts: Number(m.total_posts ?? 0),
+      openFeedback: Number(m.open_feedback ?? 0),
+      openAlerts: Number(m.open_alerts ?? 0),
+      matchReportsCount: Number(m.match_reports_count ?? 0),
+    },
+    feedback: fb.map((item) => {
+      const o = item as Record<string, unknown>;
+      return {
+        id: Number(o.id ?? 0),
+        userId: (o.user_id as string | null) ?? null,
+        username: String(o.username ?? 'unknown'),
+        category: String(o.category ?? ''),
+        rating: o.rating != null ? Number(o.rating) : null,
+        message: String(o.message ?? ''),
+        platform: String(o.platform ?? ''),
+        appVersion: String(o.app_version ?? ''),
+        status: String(o.status ?? 'new') as FeedbackStatus,
+        githubIssueUrl: (o.github_issue_url as string | null) ?? null,
+        createdAt: String(o.created_at ?? ''),
+      };
+    }),
+    matchReports: mr.map((item) => {
+      const o = item as Record<string, unknown>;
+      return {
+        id: Number(o.id ?? 0),
+        reporterUsername: String(o.reporter_username ?? 'unknown'),
+        rawArtist: String(o.raw_artist ?? ''),
+        rawTitle: String(o.raw_title ?? ''),
+        note: String(o.note ?? ''),
+        createdAt: String(o.created_at ?? ''),
+      };
+    }),
+    opsAlerts: oa.map((item) => {
+      const o = item as Record<string, unknown>;
+      return {
+        id: Number(o.id ?? 0),
+        kind: String(o.kind ?? ''),
+        message: String(o.message ?? ''),
+        resolved: Boolean(o.resolved),
+        createdAt: String(o.created_at ?? ''),
+      };
+    }),
+    recentUsers: ru.map((item) => {
+      const o = item as Record<string, unknown>;
+      return {
+        id: String(o.id ?? ''),
+        username: String(o.username ?? ''),
+        displayName: (o.display_name as string | null) ?? null,
+        email: String(o.email ?? ''),
+        sharing: Number(o.sharing ?? 1),
+        createdAt: String(o.created_at ?? ''),
+      };
+    }),
+    appConfig: {
+      minSupportedVersion: Number(cfg.min_supported_version ?? 1),
+      killSwitch: Boolean(cfg.kill_switch),
+      killSwitchMessage: (cfg.kill_switch_message as string | null) ?? null,
+    },
+  };
+}
+
+export async function adminUpdateFeedbackStatus(feedbackId: number, status: FeedbackStatus): Promise<boolean> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('admin_update_feedback_status', {
+    p_feedback_id: feedbackId,
+    p_status: status,
+  });
+  if (error) throw new Error(mapAuthError(error));
+  return Boolean(data);
+}
+
+export async function adminResolveOpsAlert(alertId: number): Promise<boolean> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('admin_resolve_ops_alert', { p_alert_id: alertId });
+  if (error) throw new Error(mapAuthError(error));
+  return Boolean(data);
+}
+
+export async function adminUpdateAppConfig(params: AdminAppConfigState): Promise<AdminAppConfigState> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('admin_update_app_config', {
+    p_min_supported_version: Math.max(1, params.minSupportedVersion),
+    p_kill_switch: params.killSwitch,
+    p_kill_switch_message: params.killSwitchMessage?.trim() || null,
+  });
+  if (error) throw new Error(mapAuthError(error));
+  const out = (data ?? {}) as Record<string, unknown>;
+  return {
+    minSupportedVersion: Number(out.min_supported_version ?? params.minSupportedVersion),
+    killSwitch: Boolean(out.kill_switch),
+    killSwitchMessage: (out.kill_switch_message as string | null) ?? null,
+  };
 }

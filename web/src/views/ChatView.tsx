@@ -59,6 +59,9 @@ interface ChatViewProps {
   onOpenProfile: (userId: string) => void;
   onOpenAuth: () => void;
   onNotify: (text: string, isError?: boolean) => void;
+  embedded?: boolean;
+  externalNewGroupTick?: number;
+  externalNewMessageTick?: number;
 }
 
 function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
@@ -88,6 +91,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onOpenProfile,
   onOpenAuth,
   onNotify,
+  embedded = false,
+  externalNewGroupTick = 0,
+  externalNewMessageTick = 0,
 }) => {
   // Inbox state
   const [search, setSearch] = useState('');
@@ -104,6 +110,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
   // New DM search
   const [dmQuery, setDmQuery] = useState('');
   const [openingDmId, setOpeningDmId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (externalNewGroupTick > 0) {
+      setGroupName('');
+      setGroupSub('');
+      setSelectedMemberIds([]);
+      setShowNewGroup(true);
+    }
+  }, [externalNewGroupTick]);
+
+  useEffect(() => {
+    if (externalNewMessageTick > 0) {
+      setDmQuery('');
+      setShowNewDm(true);
+    }
+  }, [externalNewMessageTick]);
 
   // Active room messages state
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -857,109 +879,64 @@ export const ChatView: React.FC<ChatViewProps> = ({
     );
   });
 
-  return (
+  const inboxBody = (
     <>
-      <header className="top-bar">
-        <div>
-          <h1>Chat</h1>
-          <div className={`top-bar-sub ${totalUnread > 0 ? '' : 'muted'}`}>
-            {totalUnread > 0 ? `${totalUnread} unread` : `${rooms.length} conversations`}
-          </div>
-        </div>
-        <div className="top-actions">
+      <div className="input-wrap">
+        <span className="input-icon-left"><Search size={15} /></span>
+        <input
+          className="input pill with-left with-right"
+          placeholder="Search conversations..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {search && (
           <button
             type="button"
-            className="icon-btn bordered"
-            onClick={() => {
-              setDmQuery('');
-              setShowNewDm(true);
-            }}
-            aria-label="New direct message"
-            title="New message"
+            className="icon-btn sm input-icon-right"
+            aria-label="Clear search"
+            onClick={() => setSearch('')}
           >
-            <SquarePen size={15} />
+            <X size={14} />
           </button>
-          <button
-            type="button"
-            className="btn btn-sage-soft btn-sm"
-            onClick={() => {
-              setGroupName('');
-              setGroupSub('');
-              setSelectedMemberIds([]);
-              setShowNewGroup(true);
-            }}
-          >
-            <Plus size={14} />
-            Group
-          </button>
-          <button
-            type="button"
-            className="icon-btn bordered"
-            onClick={() => onRefreshRooms()}
-            aria-label="Refresh chats"
-          >
-            <RefreshCw size={15} className={roomsLoading ? 'spin' : ''} />
-          </button>
-        </div>
-      </header>
-
-      <main className="content">
-        <div className="input-wrap">
-          <span className="input-icon-left"><Search size={15} /></span>
-          <input
-            className="input pill with-left with-right"
-            placeholder="Search conversations..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search && (
-            <button
-              type="button"
-              className="icon-btn sm input-icon-right"
-              aria-label="Clear search"
-              onClick={() => setSearch('')}
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
-
-        {rooms.length > 0 && (
-          <div className="flux-filter-row" role="tablist" aria-label="Filter conversations">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={kindFilter === 'all'}
-              className={`filter-pill ${kindFilter === 'all' ? 'active' : ''}`}
-              onClick={() => setKindFilter('all')}
-            >
-              <span>All</span>
-              <span className="seg-count">{rooms.length}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={kindFilter === 'group'}
-              className={`filter-pill ${kindFilter === 'group' ? 'active accent' : ''}`}
-              onClick={() => setKindFilter('group')}
-            >
-              <span>Groups</span>
-              <span className="seg-count">{groupCount}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={kindFilter === 'dm'}
-              className={`filter-pill ${kindFilter === 'dm' ? 'active' : ''}`}
-              onClick={() => setKindFilter('dm')}
-            >
-              <span>DMs</span>
-              <span className="seg-count">{dmCount}</span>
-            </button>
-          </div>
         )}
+      </div>
 
-        {filteredRooms.length === 0 ? (
+      {rooms.length > 0 && (
+        <div className="flux-filter-row" role="tablist" aria-label="Filter conversations">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={kindFilter === 'all'}
+            className={`filter-pill ${kindFilter === 'all' ? 'active' : ''}`}
+            onClick={() => setKindFilter('all')}
+          >
+            <span>All</span>
+            <span className="seg-count">{rooms.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={kindFilter === 'group'}
+            className={`filter-pill ${kindFilter === 'group' ? 'active accent' : ''}`}
+            onClick={() => setKindFilter('group')}
+          >
+            <span>Groups</span>
+            <span className="seg-count">{groupCount}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={kindFilter === 'dm'}
+            className={`filter-pill ${kindFilter === 'dm' ? 'active' : ''}`}
+            onClick={() => setKindFilter('dm')}
+          >
+            <span>DMs</span>
+            <span className="seg-count">{dmCount}</span>
+          </button>
+        </div>
+      )}
+
+      {filteredRooms.length === 0 ? (
           <div className="card" style={{ padding: 22, gap: 12 }}>
             <MessageCircle size={20} color="var(--primary)" />
             <div className="col" style={{ gap: 4 }}>
@@ -1053,7 +1030,61 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </button>
           ))
         )}
-      </main>
+    </>
+  );
+
+  return (
+    <>
+      {embedded ? (
+        inboxBody
+      ) : (
+        <>
+          <header className="top-bar">
+            <div>
+              <h1>Chat</h1>
+              <div className={`top-bar-sub ${totalUnread > 0 ? '' : 'muted'}`}>
+                {totalUnread > 0 ? `${totalUnread} unread` : `${rooms.length} conversations`}
+              </div>
+            </div>
+            <div className="top-actions">
+              <button
+                type="button"
+                className="icon-btn bordered"
+                onClick={() => {
+                  setDmQuery('');
+                  setShowNewDm(true);
+                }}
+                aria-label="New direct message"
+                title="New message"
+              >
+                <SquarePen size={15} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-sage-soft btn-sm"
+                onClick={() => {
+                  setGroupName('');
+                  setGroupSub('');
+                  setSelectedMemberIds([]);
+                  setShowNewGroup(true);
+                }}
+              >
+                <Plus size={14} />
+                Group
+              </button>
+              <button
+                type="button"
+                className="icon-btn bordered"
+                onClick={() => onRefreshRooms()}
+                aria-label="Refresh chats"
+              >
+                <RefreshCw size={15} className={roomsLoading ? 'spin' : ''} />
+              </button>
+            </div>
+          </header>
+          <main className="content">{inboxBody}</main>
+        </>
+      )}
 
       {/* New Group Modal */}
       {showNewGroup && (
@@ -1076,7 +1107,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </div>
             <input
               className="input"
-              placeholder="Group name (e.g. Late Night Finds)"
+              placeholder="Group name"
               maxLength={48}
               value={groupName}
               onChange={(e) => setGroupName(e.target.value)}

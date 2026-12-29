@@ -106,6 +106,10 @@ class UndertoneApp : Application() {
                     sharingAllowed = privacy.sharingEnabled && !ghostActive,
                     scrobbleMode = privacy.scrobbleMode,
                 )
+                UndaBackgroundService.syncServiceState(
+                    context = this@UndertoneApp,
+                    enabled = privacy.backgroundSyncEnabled,
+                )
             }
         }
     }

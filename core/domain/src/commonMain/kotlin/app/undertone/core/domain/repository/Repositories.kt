@@ -1,5 +1,6 @@
 package app.undertone.core.domain.repository
 
+import app.undertone.core.model.AdminDashboardData
 import app.undertone.core.model.AnthemTrack
 import app.undertone.core.model.AppRemoteConfig
 import app.undertone.core.model.AppUpdateInfo
@@ -13,6 +14,7 @@ import app.undertone.core.model.FriendRequestItem
 import app.undertone.core.model.FriendSummary
 import app.undertone.core.model.NowPlayingEmission
 import app.undertone.core.model.ScrobbleMode
+import app.undertone.core.model.SharedProfileCard
 import app.undertone.core.model.TrackSummary
 import app.undertone.core.model.UserFeedbackItem
 import app.undertone.core.model.UserPrivacySettings
@@ -91,6 +93,8 @@ interface SettingsRepository {
     suspend fun setPreferredPlatform(platformId: String)
     suspend fun setHistoryDays(days: Int)
     suspend fun setScrobbleMode(mode: ScrobbleMode)
+    suspend fun setBackgroundSyncEnabled(enabled: Boolean)
+    suspend fun setPushNotificationsEnabled(enabled: Boolean)
     suspend fun setOnboardingCompleted(completed: Boolean)
     suspend fun setDemoModeEnabled(enabled: Boolean)
     suspend fun setPackageOverride(packageName: String, label: String, allowed: Boolean)
@@ -116,4 +120,10 @@ interface SocialRepository {
     suspend fun submitFeedback(category: String, message: String, rating: Int? = null, appVersion: String = ""): Result<UserFeedbackItem>
     suspend fun listMyFeedback(): Result<List<UserFeedbackItem>>
     suspend fun checkForAppUpdates(currentVersionName: String): Result<AppUpdateInfo>
+    suspend fun getProfileByUsername(username: String): Result<SharedProfileCard>
+    suspend fun checkIsAdmin(): Result<Boolean>
+    suspend fun getAdminDashboard(): Result<AdminDashboardData>
+    suspend fun adminUpdateFeedbackStatus(feedbackId: Long, status: String): Result<Unit>
+    suspend fun adminResolveOpsAlert(alertId: Long): Result<Unit>
+    suspend fun adminUpdateAppConfig(minSupportedVersion: Int, killSwitch: Boolean, killSwitchMessage: String? = null): Result<Unit>
 }

@@ -4,6 +4,7 @@ import {
   Disc3,
   ExternalLink,
   EyeOff,
+  Heart,
   Layers,
   Loader2,
   MessageSquare,
@@ -34,7 +35,6 @@ import {
   StreamingPlatformId,
   TrackSummary,
   UserProfile,
-  VIBE_EMOJIS,
   VibeEmoji,
 } from '../types';
 import { PreviewState } from '../lib/previewPlayer';
@@ -747,29 +747,28 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         />
                       )}
 
-                      {/* Reactions + Comments bar */}
+                      {/* Like + Comments bar */}
                       <div className="feed-post-actions">
-                        <div className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
-                          {VIBE_EMOJIS.map((emoji) => {
-                            const rx = post.reactions.find((r) => r.emoji === emoji);
-                            const count = rx?.count ?? 0;
-                            const active = Boolean(rx?.reactedByMe);
-                            return (
-                              <button
-                                key={emoji}
-                                type="button"
-                                className={`emoji-pill ${active ? 'active' : ''}`}
-                                aria-pressed={active}
-                                aria-label={`React with ${emoji}`}
-                                title={rx?.senders?.length ? rx.senders.join(', ') : `React ${emoji}`}
-                                onClick={() => handleTogglePostReaction(post, emoji)}
-                              >
-                                <span style={{ fontSize: 12.5 }}>{emoji}</span>
-                                {count > 0 && <span className="mono-meta" style={{ fontSize: 10.5 }}>{count}</span>}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        {(() => {
+                          const rx = post.reactions.find((r) => r.emoji === '❤️');
+                          const count = rx?.count ?? 0;
+                          const active = Boolean(rx?.reactedByMe);
+                          return (
+                            <button
+                              type="button"
+                              className={`emoji-pill ${active ? 'active' : ''}`}
+                              aria-pressed={active}
+                              aria-label={active ? 'Unlike post' : 'Like post'}
+                              title={rx?.senders?.length ? rx.senders.join(', ') : 'Like'}
+                              onClick={() => handleTogglePostReaction(post, '❤️')}
+                            >
+                              <Heart size={13} fill={active ? 'currentColor' : 'none'} />
+                              <span className="mono-meta" style={{ fontSize: 10.5 }}>
+                                {count > 0 ? count : 'Like'}
+                              </span>
+                            </button>
+                          );
+                        })()}
 
                         <button
                           type="button"

@@ -6,12 +6,17 @@
     <title>Unda</title>
     <script>
       (function () {
-        var m = window.location.pathname.match(/^(.*?)\/i\/([^/?#]+)/i);
-        if (m && m[2]) {
-          window.location.replace((m[1] || '') + '/#/i/' + encodeURIComponent(decodeURIComponent(m[2])));
-        } else {
-          window.location.replace('/unda/');
+        var inv = window.location.pathname.match(/^(.*?)\/i\/([^/?#]+)/i);
+        if (inv && inv[2]) {
+          window.location.replace((inv[1] || '') + '/#/i/' + encodeURIComponent(decodeURIComponent(inv[2])));
+          return;
         }
+        var usr = window.location.pathname.match(/^(.*?)\/u\/([^/?#]+)/i);
+        if (usr && usr[2]) {
+          window.location.replace((usr[1] || '') + '/#/u/' + encodeURIComponent(decodeURIComponent(usr[2])));
+          return;
+        }
+        window.location.replace('/unda/');
       })();
     </script>
   </head>

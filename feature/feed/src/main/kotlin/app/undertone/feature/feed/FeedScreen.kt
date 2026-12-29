@@ -42,6 +42,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -115,7 +117,6 @@ import app.undertone.core.player.PreviewPlayer
 import app.undertone.core.ui.FloatingPreviewMiniBar
 import app.undertone.core.ui.LiveSignalBars
 import app.undertone.core.ui.OndaArchiveTrackPickerModal
-import app.undertone.core.ui.OndaEmojiReactionBar
 import app.undertone.core.ui.OndaPillChip
 import app.undertone.core.ui.OndaTextInput
 import app.undertone.core.ui.OndaTrackCard
@@ -271,9 +272,7 @@ fun FeedScreen(
                 errorMessage = null
             }
             .onFailure { errorMessage = it.message ?: "Failed to load feed" }
-        if (full) {
-            refreshPosts()
-        }
+        refreshPosts()
         isRefreshing = false
     }
 
@@ -288,7 +287,7 @@ fun FeedScreen(
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             refresh(full = true)
             while (true) {
-                delay(30_000L)
+                delay(15_000L)
                 refresh(full = false)
             }
         }
@@ -1338,11 +1337,32 @@ private fun FeedPostCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            OndaEmojiReactionBar(
-                reactions = post.reactions,
-                onToggleEmoji = onToggleReaction,
-                modifier = Modifier.weight(1f),
-            )
+            val likeReaction = post.reactions.firstOrNull { it.emoji == "❤️" }
+            val likeCount = likeReaction?.count ?: 0
+            val isLiked = likeReaction?.reactedByMe == true
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                    .background(if (isLiked) UndertoneAccentMuted else UndertoneSurfaceHigh.copy(alpha = 0.72f))
+                    .clickable { onToggleReaction("❤️") }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Icon(
+                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (isLiked) "Unlike" else "Like",
+                    tint = if (isLiked) UndertonePrimary else UndertoneTextSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = if (likeCount > 0) likeCount.toString() else "Like",
+                    style = UndertoneMonoStyle.copy(
+                        fontSize = 10.sp,
+                        color = if (isLiked) UndertonePrimary else UndertoneTextSecondary,
+                    ),
+                )
+            }
             Spacer(Modifier.width(8.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,

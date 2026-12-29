@@ -3,6 +3,13 @@ package app.undertone.core.data.repository
 import app.undertone.core.data.local.LocalListenDao
 import app.undertone.core.data.local.UserPreferencesDataSource
 import app.undertone.core.domain.repository.SocialRepository
+import app.undertone.core.model.AdminAppConfigState
+import app.undertone.core.model.AdminDashboardData
+import app.undertone.core.model.AdminDashboardMetrics
+import app.undertone.core.model.AdminFeedbackEntry
+import app.undertone.core.model.AdminMatchReportEntry
+import app.undertone.core.model.AdminOpsAlertEntry
+import app.undertone.core.model.AdminRecentUserEntry
 import app.undertone.core.model.AnthemTrack
 import app.undertone.core.model.AppUpdateInfo
 import app.undertone.core.model.ChatMemberSummary
@@ -11,6 +18,7 @@ import app.undertone.core.model.ChatRoomSummary
 import app.undertone.core.model.FeedPostComment
 import app.undertone.core.model.FeedPostItem
 import app.undertone.core.model.FeedReactionSummary
+import app.undertone.core.model.SharedProfileCard
 import app.undertone.core.model.TrackSummary
 import app.undertone.core.model.UserFeedbackItem
 import io.github.jan.supabase.SupabaseClient
@@ -739,4 +747,163 @@ class SocialRepositoryImpl(
             createdAtEpochMs = parseIsoEpochMs(this["created_at"]?.primitiveStringOrNull()),
         )
     }
+
+    override suspend fun getProfileByUsername(username: String): Result<SharedProfileCard> = runCatching {
+        val sb = client ?: error("Supabase backend is not configured.")
+        val cleaned = username.trim().removePrefix("@")
+        require(cleaned.isNotBlank()) { "Username is required." }
+        val raw = sb.postgrest.rpc(
+            "get_profile_by_username",
+            buildJsonObject { put("p_username", cleaned) },
+        ).data
+        val obj = socialJson.parseToJsonElement(raw).jsonObject
+        SharedProfileCard(
+            id = obj["id"]?.primitiveStringOrNull().orEmpty(),
+            username = obj["username"]?.primitiveStringOrNull() ?: cleaned,
+            displayName = obj["display_name"]?.primitiveStringOrNull(),
+            bio = obj["bio"]?.primitiveStringOrNull().orEmpty(),
+            anthem = obj["anthem_track"]?.asObjectOrNull()?.toAnthemTrackOrNull(),
+            favoriteTracks = obj["favorite_tracks"]?.asArrayOrNull().orEmpty()
+                .mapNotNull { it.asObjectOrNull()?.toTrackSummaryOrNull() },
+            isSelf = obj["is_self"]?.primitiveBooleanOrNull() ?: false,
+            isFriend = obj["is_friend"]?.primitiveBooleanOrNull() ?: false,
+            requestStatus = obj["request_status"]?.primitiveStringOrNull() ?: "none",
+        )
+    }.mapSocialError()
+
+    override suspend fun checkIsAdmin(): Result<Boolean> = runCatching {
+        val sb = client ?: return@runCatching false
+        if (sb.auth.currentUserOrNull() == null) return@runCatching false
+        val raw = sb.postgrest.rpc("is_admin").data.trim()
+        raw.equals("true", ignoreCase = true)
+    }
+
+    override suspend fun getAdminDashboard(): Result<AdminDashboardData> = runCatching {
+        val sb = requireClient()
+        val raw = sb.postgrest.rpc("get_admin_dashboard").data
+        val root = socialJson.parseToJsonElement(raw).jsonObject
+        val mObj = root["metrics"]?.asObjectOrNull()
+        val metrics = AdminDashboardMetrics(
+            totalUsers = mObj?.get("total_users")?.primitiveIntOrNull() ?: 0,
+            active24h = mObj?.get("active_24h")?.primitiveIntOrNull() ?: 0,
+            active7d = mObj?.get("active_7d")?.primitiveIntOrNull() ?: 0,
+            liveNow = mObj?.get("live_now")?.primitiveIntOrNull() ?: 0,
+            totalListens = mObj?.get("total_listens")?.primitiveIntOrNull() ?: 0,
+            totalRooms = mObj?.get("total_rooms")?.primitiveIntOrNull() ?: 0,
+            totalGroups = mObj?.get("total_groups")?.primitiveIntOrNull() ?: 0,
+            totalMessages = mObj?.get("total_messages")?.primitiveIntOrNull() ?: 0,
+            totalPosts = mObj?.get("total_posts")?.primitiveIntOrNull() ?: 0,
+            openFeedback = mObj?.get("open_feedback")?.primitiveIntOrNull() ?: 0,
+            openAlerts = mObj?.get("open_alerts")?.primitiveIntOrNull() ?: 0,
+            matchReportsCount = mObj?.get("match_reports_count")?.primitiveIntOrNull() ?: 0,
+        )
+        val feedback = root["feedback"]?.asArrayOrNull().orEmpty().mapNotNull { el ->
+            val o = el.asObjectOrNull() ?: return@mapNotNull null
+            val id = o["id"]?.primitiveLongOrNull() ?: return@mapNotNull null
+            AdminFeedbackEntry(
+                id = id,
+                userId = o["user_id"]?.primitiveStringOrNull(),
+                username = o["username"]?.primitiveStringOrNull() ?: "unknown",
+                category = o["category"]?.primitiveStringOrNull().orEmpty(),
+                rating = o["rating"]?.primitiveIntOrNull(),
+                message = o["message"]?.primitiveStringOrNull().orEmpty(),
+                platform = o["platform"]?.primitiveStringOrNull().orEmpty(),
+                appVersion = o["app_version"]?.primitiveStringOrNull().orEmpty(),
+                status = o["status"]?.primitiveStringOrNull() ?: "new",
+                githubIssueUrl = o["github_issue_url"]?.primitiveStringOrNull(),
+                createdAtEpochMs = parseIsoEpochMs(o["created_at"]?.primitiveStringOrNull()),
+            )
+        }
+        val matchReports = root["match_reports"]?.asArrayOrNull().orEmpty().mapNotNull { el ->
+            val o = el.asObjectOrNull() ?: return@mapNotNull null
+            val id = o["id"]?.primitiveLongOrNull() ?: return@mapNotNull null
+            AdminMatchReportEntry(
+                id = id,
+                reporterUsername = o["reporter_username"]?.primitiveStringOrNull() ?: "unknown",
+                rawArtist = o["raw_artist"]?.primitiveStringOrNull().orEmpty(),
+                rawTitle = o["raw_title"]?.primitiveStringOrNull().orEmpty(),
+                note = o["note"]?.primitiveStringOrNull().orEmpty(),
+                createdAtEpochMs = parseIsoEpochMs(o["created_at"]?.primitiveStringOrNull()),
+            )
+        }
+        val opsAlerts = root["ops_alerts"]?.asArrayOrNull().orEmpty().mapNotNull { el ->
+            val o = el.asObjectOrNull() ?: return@mapNotNull null
+            val id = o["id"]?.primitiveLongOrNull() ?: return@mapNotNull null
+            AdminOpsAlertEntry(
+                id = id,
+                kind = o["kind"]?.primitiveStringOrNull().orEmpty(),
+                message = o["message"]?.primitiveStringOrNull().orEmpty(),
+                resolved = o["resolved"]?.primitiveBooleanOrNull() ?: false,
+                createdAtEpochMs = parseIsoEpochMs(o["created_at"]?.primitiveStringOrNull()),
+            )
+        }
+        val recentUsers = root["recent_users"]?.asArrayOrNull().orEmpty().mapNotNull { el ->
+            val o = el.asObjectOrNull() ?: return@mapNotNull null
+            val id = o["id"]?.primitiveStringOrNull() ?: return@mapNotNull null
+            AdminRecentUserEntry(
+                id = id,
+                username = o["username"]?.primitiveStringOrNull().orEmpty(),
+                displayName = o["display_name"]?.primitiveStringOrNull(),
+                email = o["email"]?.primitiveStringOrNull().orEmpty(),
+                sharing = o["sharing"]?.primitiveIntOrNull() ?: 1,
+                createdAtEpochMs = parseIsoEpochMs(o["created_at"]?.primitiveStringOrNull()),
+            )
+        }
+        val cfgObj = root["app_config"]?.asObjectOrNull()
+        val appConfig = AdminAppConfigState(
+            minSupportedVersion = cfgObj?.get("min_supported_version")?.primitiveIntOrNull() ?: 1,
+            killSwitch = cfgObj?.get("kill_switch")?.primitiveBooleanOrNull() ?: false,
+            killSwitchMessage = cfgObj?.get("kill_switch_message")?.primitiveStringOrNull(),
+        )
+        AdminDashboardData(
+            metrics = metrics,
+            feedback = feedback,
+            matchReports = matchReports,
+            opsAlerts = opsAlerts,
+            recentUsers = recentUsers,
+            appConfig = appConfig,
+        )
+    }.mapSocialError()
+
+    override suspend fun adminUpdateFeedbackStatus(feedbackId: Long, status: String): Result<Unit> = runCatching {
+        val sb = requireClient()
+        sb.postgrest.rpc(
+            "admin_update_feedback_status",
+            buildJsonObject {
+                put("p_feedback_id", feedbackId)
+                put("p_status", status.trim().lowercase())
+            },
+        )
+        Unit
+    }.mapSocialError()
+
+    override suspend fun adminResolveOpsAlert(alertId: Long): Result<Unit> = runCatching {
+        val sb = requireClient()
+        sb.postgrest.rpc(
+            "admin_resolve_ops_alert",
+            buildJsonObject { put("p_alert_id", alertId) },
+        )
+        Unit
+    }.mapSocialError()
+
+    override suspend fun adminUpdateAppConfig(
+        minSupportedVersion: Int,
+        killSwitch: Boolean,
+        killSwitchMessage: String?,
+    ): Result<Unit> = runCatching {
+        val sb = requireClient()
+        sb.postgrest.rpc(
+            "admin_update_app_config",
+            buildJsonObject {
+                put("p_min_supported_version", minSupportedVersion.coerceAtLeast(1))
+                put("p_kill_switch", killSwitch)
+                if (killSwitchMessage.isNullOrBlank()) {
+                    put("p_kill_switch_message", JsonNull)
+                } else {
+                    put("p_kill_switch_message", killSwitchMessage.trim().take(300))
+                }
+            },
+        )
+        Unit
+    }.mapSocialError()
 }

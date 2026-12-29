@@ -29,6 +29,11 @@ class UserPreferencesDataSource(private val context: Context) {
         val PREFERRED_PLATFORM = stringPreferencesKey("preferred_platform")
         val HISTORY_DAYS = intPreferencesKey("history_days")
         val SCROBBLE_MODE = stringPreferencesKey("scrobble_mode")
+        val BACKGROUND_SYNC_ENABLED = booleanPreferencesKey("background_sync_enabled")
+        val PUSH_NOTIFICATIONS_ENABLED = booleanPreferencesKey("push_notifications_enabled")
+        val NOTIF_BASELINE_INIT = booleanPreferencesKey("notif_baseline_init")
+        val NOTIF_ROOM_TIMESTAMPS_JSON = stringPreferencesKey("notif_room_timestamps_json")
+        val NOTIF_REQUEST_USER_IDS_JSON = stringPreferencesKey("notif_request_user_ids_json")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val DEMO_MODE = booleanPreferencesKey("demo_mode_enabled")
     }
@@ -61,6 +66,8 @@ class UserPreferencesDataSource(private val context: Context) {
             scrobbleMode = runCatching {
                 ScrobbleMode.valueOf(prefs[Keys.SCROBBLE_MODE] ?: ScrobbleMode.STANDARD_LASTFM.name)
             }.getOrDefault(ScrobbleMode.STANDARD_LASTFM),
+            backgroundSyncEnabled = prefs[Keys.BACKGROUND_SYNC_ENABLED] ?: true,
+            pushNotificationsEnabled = prefs[Keys.PUSH_NOTIFICATIONS_ENABLED] ?: true,
         )
     }
 
@@ -96,6 +103,35 @@ class UserPreferencesDataSource(private val context: Context) {
 
     suspend fun setScrobbleMode(mode: ScrobbleMode) {
         context.undertoneDataStore.edit { it[Keys.SCROBBLE_MODE] = mode.name }
+    }
+
+    suspend fun setBackgroundSyncEnabled(enabled: Boolean) {
+        context.undertoneDataStore.edit { it[Keys.BACKGROUND_SYNC_ENABLED] = enabled }
+    }
+
+    suspend fun setPushNotificationsEnabled(enabled: Boolean) {
+        context.undertoneDataStore.edit { it[Keys.PUSH_NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun getNotificationWatermarks(): Triple<Boolean, String, String> {
+        val prefs = context.undertoneDataStore.data.first()
+        return Triple(
+            prefs[Keys.NOTIF_BASELINE_INIT] ?: false,
+            prefs[Keys.NOTIF_ROOM_TIMESTAMPS_JSON] ?: "{}",
+            prefs[Keys.NOTIF_REQUEST_USER_IDS_JSON] ?: "[]",
+        )
+    }
+
+    suspend fun setNotificationWatermarks(
+        baselineInit: Boolean,
+        roomTimestampsJson: String,
+        requestUserIdsJson: String,
+    ) {
+        context.undertoneDataStore.edit {
+            it[Keys.NOTIF_BASELINE_INIT] = baselineInit
+            it[Keys.NOTIF_ROOM_TIMESTAMPS_JSON] = roomTimestampsJson
+            it[Keys.NOTIF_REQUEST_USER_IDS_JSON] = requestUserIdsJson
+        }
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {

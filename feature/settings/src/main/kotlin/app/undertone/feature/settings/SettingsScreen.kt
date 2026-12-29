@@ -29,6 +29,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +76,7 @@ import app.undertone.core.detection.PermissionHelper
 import app.undertone.core.domain.repository.AuthRepository
 import app.undertone.core.domain.repository.SettingsRepository
 import app.undertone.core.domain.repository.SocialRepository
+import app.undertone.core.model.AdminDashboardData
 import app.undertone.core.model.AppUpdateInfo
 import app.undertone.core.model.ScrobbleMode
 import app.undertone.core.model.StreamingPlatform
@@ -114,6 +118,8 @@ fun SettingsScreen(
     onOpenAuth: () -> Unit = {},
     socialRepository: SocialRepository? = null,
     currentVersionName: String = "",
+    onRequestNotificationPermission: (() -> Unit)? = null,
+    onBackgroundSyncToggled: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val windowInfo = LocalWindowInfo.current
@@ -125,9 +131,17 @@ fun SettingsScreen(
     var hasNotificationAccess by remember {
         mutableStateOf(PermissionHelper.hasNotificationListenerAccess(context))
     }
+    var isIgnoringBattery by remember {
+        mutableStateOf(PermissionHelper.isIgnoringBatteryOptimizations(context))
+    }
+    var hasPostNotifPermission by remember {
+        mutableStateOf(PermissionHelper.hasPostNotificationsPermission(context))
+    }
     LaunchedEffect(windowInfo.isWindowFocused) {
         if (windowInfo.isWindowFocused) {
             hasNotificationAccess = PermissionHelper.hasNotificationListenerAccess(context)
+            isIgnoringBattery = PermissionHelper.isIgnoringBatteryOptimizations(context)
+            hasPostNotifPermission = PermissionHelper.hasPostNotificationsPermission(context)
         }
     }
 
@@ -168,6 +182,16 @@ fun SettingsScreen(
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var updateError by remember { mutableStateOf<String?>(null) }
     var releaseNotesExpanded by remember { mutableStateOf(false) }
+    var isAdmin by remember { mutableStateOf(false) }
+    var showAdminDashboard by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentUser?.id, socialRepository) {
+        isAdmin = if (currentUser != null && socialRepository != null) {
+            socialRepository.checkIsAdmin().getOrDefault(false)
+        } else {
+            false
+        }
+    }
 
     LaunchedEffect(currentUser?.id, currentUser?.username, currentUser?.displayName) {
         val u = currentUser
@@ -651,6 +675,94 @@ fun SettingsScreen(
                 }
             }
 
+            // 4b. BACKGROUND & NOTIFICATIONS
+            item(key = "background_notifications_section") {
+                UndertoneSection(
+                    title = "Background & notifications",
+                    trailingLabel = if (privacy.backgroundSyncEnabled) "ACTIVE" else "PAUSED",
+                ) {
+                    UndertoneSettingRow(
+                        title = "Run in background",
+                        subtitle = "Keep tracking song changes when the app is closed",
+                        icon = Icons.Rounded.Sync,
+                        iconTint = if (privacy.backgroundSyncEnabled) UndertonePrimary else UndertoneTextSecondary,
+                        trailing = {
+                            UndertoneSwitch(
+                                checked = privacy.backgroundSyncEnabled,
+                                onCheckedChange = { enabled ->
+                                    scope.launch {
+                                        settingsRepository.setBackgroundSyncEnabled(enabled)
+                                        onBackgroundSyncToggled?.invoke(enabled)
+                                    }
+                                },
+                            )
+                        },
+                    )
+                    UndertoneSettingRow(
+                        title = "Battery optimization",
+                        subtitle = if (isIgnoringBattery) {
+                            "Unrestricted for reliable background updates"
+                        } else {
+                            "Allow unrestricted battery so updates stay live"
+                        },
+                        icon = Icons.Rounded.BatteryChargingFull,
+                        iconTint = if (isIgnoringBattery) UndertonePrimary else UndertoneWarning,
+                        onClick = { PermissionHelper.requestIgnoreBatteryOptimizations(context) },
+                        showChevron = true,
+                        trailing = {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isIgnoringBattery) UndertoneAccentMuted else UndertoneSurfaceHigh)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = if (isIgnoringBattery) "UNRESTRICTED" else "OPTIMIZED",
+                                    style = UndertoneLabelStyle.copy(
+                                        fontSize = 8.sp,
+                                        color = if (isIgnoringBattery) UndertonePrimary else UndertoneWarning,
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                    UndertoneSettingRow(
+                        title = "Push notifications",
+                        subtitle = if (privacy.pushNotificationsEnabled && hasPostNotifPermission) {
+                            "Alerts for friend requests and new messages"
+                        } else if (!hasPostNotifPermission) {
+                            "Grant notification permission to receive alerts"
+                        } else {
+                            "Muted for friend requests and messages"
+                        },
+                        icon = if (privacy.pushNotificationsEnabled && hasPostNotifPermission) {
+                            Icons.Rounded.NotificationsActive
+                        } else {
+                            Icons.Rounded.NotificationsOff
+                        },
+                        iconTint = if (privacy.pushNotificationsEnabled && hasPostNotifPermission) {
+                            UndertonePrimary
+                        } else {
+                            UndertoneTextSecondary
+                        },
+                        showDivider = false,
+                        trailing = {
+                            UndertoneSwitch(
+                                checked = privacy.pushNotificationsEnabled && hasPostNotifPermission,
+                                onCheckedChange = { enabled ->
+                                    if (enabled && !hasPostNotifPermission && onRequestNotificationPermission != null) {
+                                        onRequestNotificationPermission()
+                                    }
+                                    scope.launch {
+                                        settingsRepository.setPushNotificationsEnabled(enabled)
+                                    }
+                                },
+                            )
+                        },
+                    )
+                }
+            }
+
             // 5. ACCOUNT & DATA
             item {
                 UndertoneSection(title = "Account & data") {
@@ -1092,6 +1204,26 @@ fun SettingsScreen(
                 }
             }
 
+            // 7. DEVELOPER (admins only)
+            if (isAdmin && socialRepository != null) {
+                item(key = "developer_admin_section") {
+                    UndertoneSection(
+                        title = "Developer",
+                        trailingLabel = "ADMIN",
+                    ) {
+                        UndertoneSettingRow(
+                            title = "Developer Dashboard",
+                            subtitle = "Metrics, feedback inbox, alerts, users & remote config",
+                            icon = Icons.Rounded.AdminPanelSettings,
+                            iconTint = UndertonePrimary,
+                            showChevron = true,
+                            showDivider = false,
+                            onClick = { showAdminDashboard = true },
+                        )
+                    }
+                }
+            }
+
             feedback?.let { msg ->
                 item {
                     Text(
@@ -1114,6 +1246,13 @@ fun SettingsScreen(
                 myFeedbackItems = listOf(item) + myFeedbackItems
             },
             onDismiss = { showFeedbackModal = false },
+        )
+    }
+
+    if (showAdminDashboard && socialRepository != null) {
+        AdminDashboardModal(
+            socialRepository = socialRepository,
+            onDismiss = { showAdminDashboard = false },
         )
     }
 
@@ -1497,6 +1636,423 @@ private fun FeedbackModal(
                     text = err,
                     style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneError),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminDashboardModal(
+    socialRepository: SocialRepository,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var tab by remember { mutableStateOf("overview") }
+    var data by remember { mutableStateOf<AdminDashboardData?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var busyKey by remember { mutableStateOf<String?>(null) }
+
+    var minVersionText by remember { mutableStateOf("1") }
+    var killSwitch by remember { mutableStateOf(false) }
+    var killSwitchMessage by remember { mutableStateOf("") }
+    var configNotice by remember { mutableStateOf<String?>(null) }
+
+    suspend fun reload() {
+        loading = true
+        errorMsg = null
+        socialRepository.getAdminDashboard()
+            .onSuccess { d ->
+                data = d
+                minVersionText = d.appConfig.minSupportedVersion.toString()
+                killSwitch = d.appConfig.killSwitch
+                killSwitchMessage = d.appConfig.killSwitchMessage.orEmpty()
+            }
+            .onFailure { err ->
+                errorMsg = err.message ?: "Failed to load developer dashboard."
+            }
+        loading = false
+    }
+
+    LaunchedEffect(Unit) { reload() }
+
+    UndertoneModal(
+        onDismissRequest = onDismiss,
+        eyebrow = "DEVELOPER",
+        title = "Admin Dashboard",
+        confirmLabel = "Refresh",
+        dismissLabel = "Close",
+        confirmEnabled = !loading,
+        onConfirm = { scope.launch { reload() } },
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 460.dp),
+        ) {
+            UndertoneSegmentedBar(
+                options = listOf(
+                    "overview" to "Stats",
+                    "feedback" to "Feedback",
+                    "alerts" to "Alerts",
+                    "users" to "Config",
+                ),
+                selected = tab,
+                onSelect = { tab = it },
+            )
+
+            if (loading && data == null) {
+                Text(
+                    text = "LOADING METRICS...",
+                    style = UndertoneLabelStyle.copy(color = UndertoneTextTertiary),
+                )
+            } else if (errorMsg != null && data == null) {
+                Text(
+                    text = errorMsg.orEmpty(),
+                    style = UndertoneMonoStyle.copy(fontSize = 11.sp, color = UndertoneError),
+                )
+            } else {
+                val d = data
+                if (d != null) {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 380.dp),
+                    ) {
+                        when (tab) {
+                            "overview" -> {
+                                item {
+                                    val rows = listOf(
+                                        Triple("Users", d.metrics.totalUsers.toString(), "${d.metrics.active24h} active 24h"),
+                                        Triple("Live now", d.metrics.liveNow.toString(), "${d.metrics.active7d} active 7d"),
+                                        Triple("Listens", d.metrics.totalListens.toString(), "${d.metrics.totalPosts} posts"),
+                                        Triple("Messages", d.metrics.totalMessages.toString(), "${d.metrics.totalRooms} rooms · ${d.metrics.totalGroups} groups"),
+                                        Triple("Open feedback", d.metrics.openFeedback.toString(), "${d.feedback.size} recent"),
+                                        Triple("Open alerts", d.metrics.openAlerts.toString(), "${d.metrics.matchReportsCount} match reports"),
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        rows.chunked(2).forEach { pair ->
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                pair.forEach { (label, value, sub) ->
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(UndertoneRadius.Sm))
+                                                            .background(UndertoneBg)
+                                                            .padding(10.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = label.uppercase(),
+                                                            style = UndertoneLabelStyle.copy(
+                                                                fontSize = 9.sp,
+                                                                color = UndertoneTextTertiary,
+                                                            ),
+                                                        )
+                                                        Spacer(Modifier.height(2.dp))
+                                                        Text(
+                                                            text = value,
+                                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                                color = UndertonePrimary,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                            ),
+                                                        )
+                                                        Text(
+                                                            text = sub,
+                                                            style = UndertoneMonoStyle.copy(
+                                                                fontSize = 9.sp,
+                                                                color = UndertoneTextSecondary,
+                                                            ),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            "feedback" -> {
+                                if (d.feedback.isEmpty()) {
+                                    item {
+                                        Text(
+                                            text = "No feedback submitted yet.",
+                                            style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                        )
+                                    }
+                                } else {
+                                    items(d.feedback.size, key = { "admin_fb_${d.feedback[it].id}" }) { idx ->
+                                        val entry = d.feedback[idx]
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(UndertoneRadius.Sm))
+                                                .background(UndertoneBg)
+                                                .padding(10.dp),
+                                        ) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    text = "@${entry.username} · ${entry.category.uppercase()}${entry.rating?.let { " · $it/5" }.orEmpty()}",
+                                                    style = UndertoneMonoStyle.copy(
+                                                        fontSize = 10.sp,
+                                                        color = UndertonePrimary,
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Text(
+                                                    text = formatRelativeTimeCompact(entry.createdAtEpochMs),
+                                                    style = UndertoneMonoStyle.copy(
+                                                        fontSize = 9.sp,
+                                                        color = UndertoneTextTertiary,
+                                                    ),
+                                                )
+                                            }
+                                            Text(
+                                                text = entry.message,
+                                                style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextPrimary),
+                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            ) {
+                                                listOf("new", "reviewed", "planned", "resolved").forEach { statusOpt ->
+                                                    OndaPillChip(
+                                                        label = statusOpt.replaceFirstChar { it.uppercase() },
+                                                        selected = entry.status == statusOpt,
+                                                        onClick = {
+                                                            if (busyKey != null || entry.status == statusOpt) return@OndaPillChip
+                                                            scope.launch {
+                                                                busyKey = "fb_${entry.id}"
+                                                                socialRepository.adminUpdateFeedbackStatus(entry.id, statusOpt)
+                                                                    .onSuccess { reload() }
+                                                                busyKey = null
+                                                            }
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            "alerts" -> {
+                                item {
+                                    Text(
+                                        text = "OPS ALERTS (${d.opsAlerts.size})",
+                                        style = UndertoneLabelStyle.copy(fontSize = 9.sp, color = UndertoneTextTertiary),
+                                    )
+                                }
+                                if (d.opsAlerts.isEmpty()) {
+                                    item {
+                                        Text(
+                                            text = "No ops alerts.",
+                                            style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                        )
+                                    }
+                                } else {
+                                    items(d.opsAlerts.size, key = { "admin_alert_${d.opsAlerts[it].id}" }) { idx ->
+                                        val alert = d.opsAlerts[idx]
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(UndertoneRadius.Sm))
+                                                .background(UndertoneBg)
+                                                .padding(10.dp),
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${alert.kind.uppercase()} · ${if (alert.resolved) "RESOLVED" else "OPEN"}",
+                                                    style = UndertoneMonoStyle.copy(
+                                                        fontSize = 9.sp,
+                                                        color = if (alert.resolved) UndertoneTextTertiary else UndertoneWarning,
+                                                    ),
+                                                )
+                                                Text(
+                                                    text = alert.message,
+                                                    style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextPrimary),
+                                                )
+                                            }
+                                            if (!alert.resolved) {
+                                                OndaPillChip(
+                                                    label = "Resolve",
+                                                    selected = true,
+                                                    onClick = {
+                                                        if (busyKey != null) return@OndaPillChip
+                                                        scope.launch {
+                                                            busyKey = "alert_${alert.id}"
+                                                            socialRepository.adminResolveOpsAlert(alert.id)
+                                                                .onSuccess { reload() }
+                                                            busyKey = null
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                item {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "MATCH REPORTS (${d.matchReports.size})",
+                                        style = UndertoneLabelStyle.copy(fontSize = 9.sp, color = UndertoneTextTertiary),
+                                    )
+                                }
+                                items(d.matchReports.size, key = { "admin_mr_${d.matchReports[it].id}" }) { idx ->
+                                    val mr = d.matchReports[idx]
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(UndertoneRadius.Sm))
+                                            .background(UndertoneBg)
+                                            .padding(10.dp),
+                                    ) {
+                                        Text(
+                                            text = "${mr.rawTitle} — ${mr.rawArtist}",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = UndertoneTextPrimary,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                        )
+                                        Text(
+                                            text = "@${mr.reporterUsername}${mr.note.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()}",
+                                            style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneTextSecondary),
+                                        )
+                                    }
+                                }
+                            }
+                            "users" -> {
+                                item {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(UndertoneRadius.Sm))
+                                            .background(UndertoneBg)
+                                            .padding(10.dp),
+                                    ) {
+                                        Text(
+                                            text = "REMOTE CONFIG",
+                                            style = UndertoneLabelStyle.copy(fontSize = 9.sp, color = UndertonePrimary),
+                                        )
+                                        OndaTextInput(
+                                            label = "Minimum supported version code",
+                                            value = minVersionText,
+                                            onValueChange = { minVersionText = it.filter(Char::isDigit) },
+                                            placeholder = "1",
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = "Kill switch",
+                                                style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextPrimary),
+                                            )
+                                            UndertoneSwitch(
+                                                checked = killSwitch,
+                                                onCheckedChange = { killSwitch = it },
+                                            )
+                                        }
+                                        OndaTextInput(
+                                            label = "Kill switch message",
+                                            value = killSwitchMessage,
+                                            onValueChange = { killSwitchMessage = it },
+                                            placeholder = "Maintenance message",
+                                            singleLine = false,
+                                            minHeight = 56.dp,
+                                            maxLength = 300,
+                                        )
+                                        configNotice?.let {
+                                            Text(
+                                                text = it,
+                                                style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertonePrimary),
+                                            )
+                                        }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(CircleShape)
+                                                .background(UndertonePrimary)
+                                                .clickable(enabled = busyKey == null) {
+                                                    scope.launch {
+                                                        busyKey = "cfg"
+                                                        configNotice = null
+                                                        val v = minVersionText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                                                        socialRepository.adminUpdateAppConfig(
+                                                            minSupportedVersion = v,
+                                                            killSwitch = killSwitch,
+                                                            killSwitchMessage = killSwitchMessage.trim().ifBlank { null },
+                                                        ).onSuccess {
+                                                            configNotice = "Remote config saved."
+                                                        }.onFailure { err ->
+                                                            configNotice = err.message ?: "Save failed."
+                                                        }
+                                                        busyKey = null
+                                                    }
+                                                }
+                                                .padding(vertical = 8.dp),
+                                        ) {
+                                            Text(
+                                                text = if (busyKey == "cfg") "Saving..." else "Save config",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = UndertoneOnPrimary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                                item {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "RECENT USERS (${d.recentUsers.size})",
+                                        style = UndertoneLabelStyle.copy(fontSize = 9.sp, color = UndertoneTextTertiary),
+                                    )
+                                }
+                                items(d.recentUsers.size, key = { "admin_user_${d.recentUsers[it].id}" }) { idx ->
+                                    val u = d.recentUsers[idx]
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(UndertoneRadius.Sm))
+                                            .background(UndertoneBg)
+                                            .padding(10.dp),
+                                    ) {
+                                        Text(
+                                            text = "${u.displayName?.takeIf { it.isNotBlank() } ?: u.username} (@${u.username})",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = UndertoneTextPrimary,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                        )
+                                        Text(
+                                            text = u.email.ifBlank { u.id },
+                                            style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneTextSecondary),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ExternalLink,
@@ -20,7 +20,7 @@ import {
   TrackSummary,
 } from '../types';
 import { PreviewState } from '../lib/previewPlayer';
-import { lookupPublicArtwork, trackDedupeKey } from '../lib/socialApi';
+import { searchPublicTracks, trackDedupeKey } from '../lib/socialApi';
 import { CoverPlayButton } from './Shared';
 
 /** Rich playable track card used inside chat messages, feed posts, profile anthem, and favorites. */
@@ -115,23 +115,23 @@ interface TrackPickerModalProps {
   onClose: () => void;
 }
 
-/** Reusable modal/sheet for picking a track from Listening Archive, Favorites, or Custom entry. */
+/** Reusable modal/sheet with a single global song search bar and recently played below. */
 export const TrackPickerModal: React.FC<TrackPickerModalProps> = ({
   title,
   subtitle,
   archiveTracks,
-  favoriteTracks = [],
+  favoriteTracks: _favoriteTracks = [],
   nowPlayingTrack = null,
   selectedKeys,
-  allowCustom = true,
+  allowCustom: _allowCustom = true,
   onSelect,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'recent' | 'favorites' | 'custom'>('recent');
+  void _favoriteTracks;
+  void _allowCustom;
   const [query, setQuery] = useState('');
-  const [customArtist, setCustomArtist] = useState('');
-  const [customTitle, setCustomTitle] = useState('');
-  const [customBusy, setCustomBusy] = useState(false);
+  const [globalResults, setGlobalResults] = useState<TrackSummary[]>([]);
+  const [searchingGlobal, setSearchingGlobal] = useState(false);
 
   const uniqueArchive = useMemo(() => {
     const seen = new Set<string>();
@@ -150,36 +150,76 @@ export const TrackPickerModal: React.FC<TrackPickerModalProps> = ({
     return out;
   }, [archiveTracks, nowPlayingTrack]);
 
-  const list = tab === 'favorites' ? favoriteTracks : uniqueArchive;
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
+  const trimmedQuery = query.trim();
+
+  const matchingRecent = useMemo(() => {
+    const q = trimmedQuery.toLowerCase();
+    if (!q) return uniqueArchive;
+    return uniqueArchive.filter(
       (t) =>
         t.title.toLowerCase().includes(q)
         || t.artist.toLowerCase().includes(q)
         || (t.album ?? '').toLowerCase().includes(q),
     );
-  }, [list, query]);
+  }, [uniqueArchive, trimmedQuery]);
 
-  async function handleCustomPick() {
-    const a = customArtist.trim();
-    const t = customTitle.trim();
-    if (!a || !t) return;
-    setCustomBusy(true);
-    const enriched = await lookupPublicArtwork(a, t);
-    setCustomBusy(false);
-    onSelect({
-      id: null,
-      title: t,
-      artist: a,
-      album: enriched.album ?? null,
-      coverUrl: enriched.coverUrl ?? null,
-      durationMs: enriched.durationMs ?? null,
-      itunesId: enriched.itunesId ?? null,
-      itunesTrackUrl: enriched.itunesTrackUrl ?? null,
-    });
-  }
+  const dedupedGlobal = useMemo(() => {
+    const recentKeys = new Set(matchingRecent.map((t) => trackDedupeKey(t)));
+    return globalResults.filter((t) => !recentKeys.has(trackDedupeKey(t)));
+  }, [globalResults, matchingRecent]);
+
+  useEffect(() => {
+    if (trimmedQuery.length < 2) {
+      setGlobalResults([]);
+      setSearchingGlobal(false);
+      return;
+    }
+    const controller = new AbortController();
+    setSearchingGlobal(true);
+    const timer = window.setTimeout(async () => {
+      const hits = await searchPublicTracks(trimmedQuery, controller.signal);
+      if (!controller.signal.aborted) {
+        setGlobalResults(hits);
+        setSearchingGlobal(false);
+      }
+    }, 280);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [trimmedQuery]);
+
+  const renderTrackRow = (t: TrackSummary, idx: number, prefix: string) => {
+    const key = trackDedupeKey(t);
+    const isSelected = selectedKeys?.has(key) ?? false;
+    const isNow = Boolean(nowPlayingTrack && trackDedupeKey(nowPlayingTrack) === key);
+    return (
+      <button
+        key={`${prefix}_${key}_${idx}`}
+        type="button"
+        className={`picker-row ${isSelected ? 'selected' : ''}`}
+        onClick={() => onSelect(t)}
+      >
+        {t.coverUrl ? (
+          <img src={t.coverUrl} alt={t.title} className="cover sm" />
+        ) : (
+          <div className="cover sm">
+            <Music2 size={15} color="#5C616B" />
+          </div>
+        )}
+        <div className="col flex-1" style={{ gap: 1, textAlign: 'left' }}>
+          <div className="row" style={{ gap: 6 }}>
+            <span className="small bold truncate">{t.title}</span>
+            {isNow && <span className="badge accent" style={{ fontSize: 8.5, padding: '1px 6px' }}>LIVE</span>}
+          </div>
+          <span className="tiny muted truncate">{t.artist}</span>
+        </div>
+        <span className={`picker-check ${isSelected ? 'selected' : ''}`}>
+          {isSelected ? <Check size={13} /> : <Plus size={13} />}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -201,140 +241,66 @@ export const TrackPickerModal: React.FC<TrackPickerModalProps> = ({
         </div>
         {subtitle && <div className="small muted">{subtitle}</div>}
 
-        <div className="segmented" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'recent'}
-            className={tab === 'recent' ? 'active' : ''}
-            onClick={() => setTab('recent')}
-          >
-            Recent
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'favorites'}
-            className={tab === 'favorites' ? 'active' : ''}
-            onClick={() => setTab('favorites')}
-          >
-            Favorites
-          </button>
-          {allowCustom && (
+        <div className="input-wrap">
+          <span className="input-icon-left"><Search size={14} /></span>
+          <input
+            className="input pill with-left with-right"
+            placeholder="Search any song or artist..."
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query && (
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'custom'}
-              className={tab === 'custom' ? 'active' : ''}
-              onClick={() => setTab('custom')}
+              className="icon-btn sm input-icon-right"
+              aria-label="Clear search"
+              onClick={() => setQuery('')}
             >
-              Custom
+              <X size={14} />
             </button>
           )}
         </div>
 
-        {tab === 'custom' ? (
-          <div className="col" style={{ gap: 10 }}>
-            <div className="small muted">
-              Search any song manually. We’ll fetch album art and preview links automatically.
-            </div>
-            <input
-              className="input"
-              placeholder="Artist (e.g. Frank Ocean)"
-              value={customArtist}
-              onChange={(e) => setCustomArtist(e.target.value)}
-            />
-            <input
-              className="input"
-              placeholder="Track title (e.g. Nights)"
-              value={customTitle}
-              onChange={(e) => setCustomTitle(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && customArtist.trim() && customTitle.trim()) {
-                  handleCustomPick();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="btn btn-primary btn-full"
-              disabled={customBusy || !customArtist.trim() || !customTitle.trim()}
-              onClick={handleCustomPick}
-            >
-              {customBusy ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
-              Use this track
-            </button>
-          </div>
-        ) : (
-          <>
-            <div className="input-wrap">
-              <span className="input-icon-left"><Search size={14} /></span>
-              <input
-                className="input pill with-left with-right"
-                placeholder="Search title or artist..."
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              {query && (
-                <button
-                  type="button"
-                  className="icon-btn sm input-icon-right"
-                  aria-label="Clear search"
-                  onClick={() => setQuery('')}
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-
-            <div className="picker-scroll">
-              {filtered.length === 0 ? (
+        <div className="picker-scroll">
+          {trimmedQuery.length >= 2 && (
+            <>
+              <div className="row" style={{ gap: 6, padding: '2px 2px 4px' }}>
+                <span className="mono-label tertiary">SEARCH RESULTS</span>
+                {searchingGlobal && <Loader2 size={12} className="spin" color="var(--primary)" />}
+              </div>
+              {!searchingGlobal && dedupedGlobal.length === 0 && matchingRecent.length === 0 ? (
                 <div className="picker-empty">
                   <Music2 size={20} color="var(--text-tertiary)" />
-                  <span className="small muted">
-                    {tab === 'favorites'
-                      ? 'No favorite tracks pinned yet.'
-                      : query
-                      ? `No tracks match "${query.trim()}".`
-                      : 'Your archive is empty. Try the Custom tab.'}
-                  </span>
+                  <span className="small muted">No songs found for “{trimmedQuery}”.</span>
                 </div>
               ) : (
-                filtered.map((t, idx) => {
-                  const key = trackDedupeKey(t);
-                  const isSelected = selectedKeys?.has(key) ?? false;
-                  const isNow = Boolean(nowPlayingTrack && trackDedupeKey(nowPlayingTrack) === key);
-                  return (
-                    <button
-                      key={`${key}_${idx}`}
-                      type="button"
-                      className={`picker-row ${isSelected ? 'selected' : ''}`}
-                      onClick={() => onSelect(t)}
-                    >
-                      {t.coverUrl ? (
-                        <img src={t.coverUrl} alt={t.title} className="cover sm" />
-                      ) : (
-                        <div className="cover sm">
-                          <Music2 size={15} color="#5C616B" />
-                        </div>
-                      )}
-                      <div className="col flex-1" style={{ gap: 1, textAlign: 'left' }}>
-                        <div className="row" style={{ gap: 6 }}>
-                          <span className="small bold truncate">{t.title}</span>
-                          {isNow && <span className="badge accent" style={{ fontSize: 8.5, padding: '1px 6px' }}>LIVE</span>}
-                        </div>
-                        <span className="tiny muted truncate">{t.artist}</span>
-                      </div>
-                      <span className={`picker-check ${isSelected ? 'selected' : ''}`}>
-                        {isSelected ? <Check size={13} /> : <Plus size={13} />}
-                      </span>
-                    </button>
-                  );
-                })
+                dedupedGlobal.map((t, idx) => renderTrackRow(t, idx, 'global'))
               )}
-            </div>
-          </>
-        )}
+            </>
+          )}
+
+          {matchingRecent.length > 0 ? (
+            <>
+              <div
+                className="mono-label tertiary"
+                style={{ padding: trimmedQuery.length >= 2 ? '10px 2px 4px' : '2px 2px 4px' }}
+              >
+                RECENTLY PLAYED
+              </div>
+              {matchingRecent.map((t, idx) => renderTrackRow(t, idx, 'recent'))}
+            </>
+          ) : (
+            trimmedQuery.length < 2 && (
+              <div className="picker-empty">
+                <Music2 size={20} color="var(--text-tertiary)" />
+                <span className="small muted">
+                  Search above for any song, or play music to build your recently played list.
+                </span>
+              </div>
+            )
+          )}
+        </div>
       </div>
     </div>
   );

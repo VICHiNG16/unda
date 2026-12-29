@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -465,7 +466,7 @@ fun OndaTextInput(
 }
 
 /**
- * Shared modal to pick a track from Recent Archive, Favorites, or optionally custom entry.
+ * Shared modal with a single global song search bar (iTunes catalog) and recently played listens below.
  */
 @Composable
 fun OndaArchiveTrackPickerModal(
@@ -482,31 +483,38 @@ fun OndaArchiveTrackPickerModal(
     onConfirmMulti: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val _compatFavs = favoriteTracks
+    @Suppress("UNUSED_VARIABLE")
+    val _compatCustom = allowCustomEntry
     var query by remember { mutableStateOf("") }
-    var tab by remember { mutableStateOf(if (recentTracks.isNotEmpty() || favoriteTracks.isEmpty()) "recent" else "favorites") }
-    var customTitle by remember { mutableStateOf("") }
-    var customArtist by remember { mutableStateOf("") }
+    var globalResults by remember { mutableStateOf<List<TrackSummary>>(emptyList()) }
+    var isSearchingGlobal by remember { mutableStateOf(false) }
 
-    val sourceList = remember(tab, recentTracks, favoriteTracks) {
-        when (tab) {
-            "favorites" -> favoriteTracks
-            else -> dedupeTracks(recentTracks)
-        }
-    }
-    val filtered = remember(sourceList, query) {
+    val uniqueRecent = remember(recentTracks) { dedupeTracks(recentTracks) }
+    val matchingRecent = remember(uniqueRecent, query) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) sourceList
-        else sourceList.filter {
+        if (q.isEmpty()) uniqueRecent
+        else uniqueRecent.filter {
             it.title.lowercase().contains(q) || it.artist.lowercase().contains(q)
         }
     }
+    val dedupedGlobal = remember(globalResults, matchingRecent) {
+        val recentKeys = matchingRecent.mapTo(mutableSetOf()) { trackIdentityKey(it) }
+        globalResults.filter { trackIdentityKey(it) !in recentKeys }
+    }
 
-    val tabOptions = remember(favoriteTracks.size, allowCustomEntry) {
-        buildList {
-            add("recent" to "Archive")
-            if (favoriteTracks.isNotEmpty()) add("favorites" to "Favorites")
-            if (allowCustomEntry) add("custom" to "Custom")
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.length < 2) {
+            globalResults = emptyList()
+            isSearchingGlobal = false
+            return@LaunchedEffect
         }
+        isSearchingGlobal = true
+        kotlinx.coroutines.delay(280L)
+        globalResults = searchPublicCatalogTracks(q)
+        isSearchingGlobal = false
     }
 
     UndertoneModal(
@@ -514,173 +522,254 @@ fun OndaArchiveTrackPickerModal(
         eyebrow = eyebrow,
         title = title,
         dismissLabel = if (multiSelect) "Cancel" else "Close",
-        confirmLabel = when {
-            tab == "custom" -> "Use track"
-            multiSelect -> confirmLabel ?: "Done"
-            else -> null
-        },
-        confirmEnabled = when {
-            tab == "custom" -> customTitle.trim().isNotEmpty() && customArtist.trim().isNotEmpty()
-            else -> true
-        },
-        onConfirm = when {
-            tab == "custom" -> {
-                {
-                    onSelectTrack(
-                        TrackSummary(
-                            title = customTitle.trim(),
-                            artist = customArtist.trim(),
-                        ),
-                    )
-                }
-            }
-            multiSelect -> onConfirmMulti ?: onDismiss
-            else -> null
-        },
+        confirmLabel = if (multiSelect) (confirmLabel ?: "Done") else null,
+        confirmEnabled = true,
+        onConfirm = if (multiSelect) (onConfirmMulti ?: onDismiss) else null,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (tabOptions.size > 1) {
-                UndertoneSegmentedBar(
-                    options = tabOptions,
-                    selected = tab,
-                    onSelect = { tab = it },
-                )
-            }
+            UndertoneSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Search any song or artist...",
+            )
 
-            if (tab == "custom") {
-                OndaTextInput(
-                    label = "Title",
-                    value = customTitle,
-                    onValueChange = { customTitle = it },
-                    placeholder = "Track title",
-                )
-                OndaTextInput(
-                    label = "Artist",
-                    value = customArtist,
-                    onValueChange = { customArtist = it },
-                    placeholder = "Artist name",
-                )
-            } else {
-                UndertoneSearchField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "Search title or artist...",
-                )
-
-                when {
-                    isLoading -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 20.dp),
-                        ) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                color = UndertonePrimary,
-                                trackColor = UndertoneHairline,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = "Loading archive...",
-                                style = UndertoneMonoStyle.copy(color = UndertoneTextSecondary),
-                            )
-                        }
-                    }
-                    filtered.isEmpty() -> {
+            val trimmed = query.trim()
+            when {
+                isLoading && trimmed.isEmpty() -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 20.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = UndertonePrimary,
+                            trackColor = UndertoneHairline,
+                            modifier = Modifier.size(16.dp),
+                        )
                         Text(
-                            text = if (query.isBlank()) {
-                                "No tracks yet. Play music in any app to build your Archive."
-                            } else {
-                                "No matches for \"${query.trim()}\"."
-                            },
-                            style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
-                            modifier = Modifier.padding(vertical = 18.dp),
+                            text = "Loading recently played...",
+                            style = UndertoneMonoStyle.copy(color = UndertoneTextSecondary),
                         )
                     }
-                    else -> {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 280.dp),
-                        ) {
-                            itemsIndexed(
-                                items = filtered,
-                                key = { idx, t -> "${trackIdentityKey(t)}_$idx" },
-                            ) { _, track ->
-                                val key = trackIdentityKey(track)
-                                val isSelected = key in selectedKeys
+                }
+                trimmed.isEmpty() && matchingRecent.isEmpty() -> {
+                    Text(
+                        text = "Search above for any song, or play music to build your recently played list.",
+                        style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                        modifier = Modifier.padding(vertical = 18.dp),
+                    )
+                }
+                else -> {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 310.dp),
+                    ) {
+                        if (trimmed.length >= 2) {
+                            item(key = "hdr_global") {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(UndertoneRadius.Control))
-                                        .background(if (isSelected) UndertoneAccentMuted else UndertoneBg)
-                                        .clickable { onSelectTrack(track) }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
                                 ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(UndertoneSurfaceHigh),
-                                    ) {
-                                        if (!track.coverUrl.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = track.coverUrl,
-                                                contentDescription = track.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Rounded.MusicNote,
-                                                contentDescription = null,
-                                                tint = UndertoneTextTertiary,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = track.title,
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                color = UndertoneTextPrimary,
-                                                fontWeight = FontWeight.Medium,
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = track.artist,
-                                            style = UndertoneMonoStyle.copy(
-                                                fontSize = 10.sp,
-                                                color = UndertoneTextSecondary,
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    if (isSelected) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = "Selected",
-                                            tint = UndertonePrimary,
-                                            modifier = Modifier.size(16.dp),
+                                    Text(
+                                        text = "SEARCH RESULTS",
+                                        style = UndertoneLabelStyle.copy(
+                                            fontSize = 9.sp,
+                                            color = UndertoneTextTertiary,
+                                        ),
+                                    )
+                                    if (isSearchingGlobal) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 1.5.dp,
+                                            color = UndertonePrimary,
+                                            trackColor = UndertoneHairline,
+                                            modifier = Modifier.size(11.dp),
                                         )
                                     }
                                 }
+                            }
+                            if (!isSearchingGlobal && dedupedGlobal.isEmpty() && matchingRecent.isEmpty()) {
+                                item(key = "global_empty") {
+                                    Text(
+                                        text = "No songs found for \"$trimmed\".",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                        modifier = Modifier.padding(vertical = 12.dp),
+                                    )
+                                }
+                            } else {
+                                itemsIndexed(
+                                    items = dedupedGlobal,
+                                    key = { idx, t -> "global_${trackIdentityKey(t)}_$idx" },
+                                ) { _, track ->
+                                    PickerTrackRow(
+                                        track = track,
+                                        isSelected = trackIdentityKey(track) in selectedKeys,
+                                        onClick = { onSelectTrack(track) },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (matchingRecent.isNotEmpty()) {
+                            item(key = "hdr_recent") {
+                                Text(
+                                    text = "RECENTLY PLAYED",
+                                    style = UndertoneLabelStyle.copy(
+                                        fontSize = 9.sp,
+                                        color = UndertoneTextTertiary,
+                                    ),
+                                    modifier = Modifier.padding(
+                                        top = if (trimmed.length >= 2) 6.dp else 2.dp,
+                                        bottom = 2.dp,
+                                    ),
+                                )
+                            }
+                            itemsIndexed(
+                                items = matchingRecent,
+                                key = { idx, t -> "recent_${trackIdentityKey(t)}_$idx" },
+                            ) { _, track ->
+                                PickerTrackRow(
+                                    track = track,
+                                    isSelected = trackIdentityKey(track) in selectedKeys,
+                                    onClick = { onSelectTrack(track) },
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PickerTrackRow(
+    track: TrackSummary,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(UndertoneRadius.Control))
+            .background(if (isSelected) UndertoneAccentMuted else UndertoneBg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(UndertoneSurfaceHigh),
+        ) {
+            if (!track.coverUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = track.coverUrl,
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = UndertoneTextTertiary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = UndertoneTextPrimary,
+                    fontWeight = FontWeight.Medium,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = track.artist,
+                style = UndertoneMonoStyle.copy(
+                    fontSize = 10.sp,
+                    color = UndertoneTextSecondary,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (isSelected) {
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Selected",
+                tint = UndertonePrimary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+suspend fun searchPublicCatalogTracks(query: String): List<TrackSummary> {
+    val clean = query.trim()
+    if (clean.length < 2) return emptyList()
+    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val encoded = java.net.URLEncoder.encode(clean, Charsets.UTF_8.name())
+            val conn = (java.net.URL("https://itunes.apple.com/search?entity=song&limit=15&term=$encoded")
+                .openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                requestMethod = "GET"
+            }
+            val body = try {
+                if (conn.responseCode in 200..299) {
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } else {
+                    return@runCatching emptyList()
+                }
+            } finally {
+                conn.disconnect()
+            }
+            val results = org.json.JSONObject(body).optJSONArray("results")
+                ?: return@runCatching emptyList()
+            val out = mutableListOf<TrackSummary>()
+            val seen = mutableSetOf<String>()
+            for (i in 0 until results.length()) {
+                val obj = results.optJSONObject(i) ?: continue
+                val title = obj.optString("trackName", "").trim()
+                val artist = obj.optString("artistName", "").trim()
+                if (title.isEmpty() || artist.isEmpty()) continue
+                val key = "${artist.lowercase()}::${title.lowercase()}"
+                if (!seen.add(key)) continue
+                val art100 = obj.optString("artworkUrl100", "").takeIf { it.isNotBlank() }
+                val cover = art100?.replace("100x100bb", "300x300bb", ignoreCase = true)
+                val album = obj.optString("collectionName", "").takeIf { it.isNotBlank() }
+                val duration = obj.optLong("trackTimeMillis", 0L).takeIf { it > 0L }
+                val itunesId = obj.optLong("trackId", 0L).takeIf { it > 0L }
+                val itunesUrl = obj.optString("trackViewUrl", "").takeIf { it.isNotBlank() }
+                out.add(
+                    TrackSummary(
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        coverUrl = cover,
+                        durationMs = duration,
+                        itunesId = itunesId,
+                        itunesTrackUrl = itunesUrl,
+                    ),
+                )
+            }
+            out
+        }.getOrDefault(emptyList())
     }
 }
 

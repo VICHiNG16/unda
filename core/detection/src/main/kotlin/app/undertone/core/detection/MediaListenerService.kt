@@ -26,6 +26,15 @@ class MediaListenerService : NotificationListenerService(), KoinComponent {
     private val controllers = LinkedHashMap<MediaSession.Token, TrackedController>()
     private var sessionManager: MediaSessionManager? = null
     private val component by lazy { ComponentName(this, MediaListenerService::class.java) }
+    private val heartbeatRunnable = object : Runnable {
+        override fun run() {
+            val manager = sessionManager
+            if (manager != null) {
+                runCatching { syncControllers(manager.getActiveSessions(component)) }
+            }
+            handler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
+        }
+    }
 
     private val activeSessionsListener =
         MediaSessionManager.OnActiveSessionsChangedListener { list ->
@@ -40,6 +49,8 @@ class MediaListenerService : NotificationListenerService(), KoinComponent {
         try {
             manager.addOnActiveSessionsChangedListener(activeSessionsListener, component, handler)
             handler.post { syncControllers(manager.getActiveSessions(component)) }
+            handler.removeCallbacks(heartbeatRunnable)
+            handler.postDelayed(heartbeatRunnable, HEARTBEAT_INTERVAL_MS)
         } catch (_: SecurityException) {
             coordinator.onPermissionLost()
         }
@@ -47,6 +58,7 @@ class MediaListenerService : NotificationListenerService(), KoinComponent {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        handler.removeCallbacks(heartbeatRunnable)
         sessionManager?.removeOnActiveSessionsChangedListener(activeSessionsListener)
         handler.post {
             controllers.values.forEach { it.release() }
@@ -61,6 +73,7 @@ class MediaListenerService : NotificationListenerService(), KoinComponent {
     override fun onNotificationPosted(sbn: StatusBarNotification?) = Unit
 
     override fun onDestroy() {
+        handler.removeCallbacks(heartbeatRunnable)
         sessionManager?.removeOnActiveSessionsChangedListener(activeSessionsListener)
         controllers.values.forEach { it.release() }
         controllers.clear()
@@ -159,5 +172,9 @@ class MediaListenerService : NotificationListenerService(), KoinComponent {
             }
             return out
         }
+    }
+
+    companion object {
+        private const val HEARTBEAT_INTERVAL_MS = 20_000L
     }
 }

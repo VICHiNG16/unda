@@ -17,12 +17,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -133,6 +135,11 @@ fun ChatScreen(
     onConversationOpenChange: (Boolean) -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
     onOpenAuth: () -> Unit = {},
+    embedded: Boolean = false,
+    newGroupTrigger: Int = 0,
+    newMessageTrigger: Int = 0,
+    refreshTrigger: Int = 0,
+    topContent: (@Composable () -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -252,6 +259,27 @@ fun ChatScreen(
         if (pendingSharedTrack != null && activeRoomId != null) {
             attachedTrack = pendingSharedTrack
             onConsumePendingSharedTrack()
+        }
+    }
+
+    LaunchedEffect(newGroupTrigger) {
+        if (newGroupTrigger > 0 && isSignedIn) {
+            loadFriends()
+            showNewGroupModal = true
+        }
+    }
+
+    LaunchedEffect(newMessageTrigger) {
+        if (newMessageTrigger > 0 && isSignedIn) {
+            loadFriends()
+            showNewMessageModal = true
+        }
+    }
+
+    LaunchedEffect(refreshTrigger) {
+        if (refreshTrigger > 0 && isSignedIn) {
+            isRefreshing = true
+            refreshRooms(silent = false)
         }
     }
 
@@ -442,8 +470,7 @@ fun ChatScreen(
                     .fillMaxSize()
                     .background(UndertoneBg)
                     .padding(padding)
-                    .navigationBarsPadding()
-                    .imePadding(),
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
             ) {
                 // Live listening strip for groups
                 if (isGroup && liveMembers.isNotEmpty()) {
@@ -982,45 +1009,47 @@ fun ChatScreen(
         containerColor = UndertoneBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            UndertoneHeader(
-                title = "Chat",
-                subtitle = when {
-                    totalUnread > 0 -> "$totalUnread unread"
-                    rooms.isNotEmpty() -> "${rooms.size} conversations"
-                    else -> "DMs & listening groups"
-                },
-                isLive = totalUnread > 0,
-                showStatusDot = totalUnread > 0,
-                actions = {
-                    UndertoneCircleIconButton(
-                        onClick = {
-                            scope.launch { loadFriends() }
-                            showNewGroupModal = true
-                        },
-                        icon = Icons.Rounded.GroupAdd,
-                        contentDescription = "New group",
-                    )
-                    UndertoneCircleIconButton(
-                        onClick = {
-                            scope.launch { loadFriends() }
-                            showNewMessageModal = true
-                        },
-                        icon = Icons.Rounded.Add,
-                        contentDescription = "New message",
-                        containerColor = UndertoneAccentMuted,
-                        tint = UndertonePrimary,
-                    )
-                    UndertoneCircleIconButton(
-                        onClick = {
-                            isRefreshing = true
-                            scope.launch { refreshRooms(silent = false) }
-                        },
-                        icon = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh chats",
-                        tint = if (isRefreshing) UndertonePrimary else UndertoneTextSecondary,
-                    )
-                },
-            )
+            if (!embedded) {
+                UndertoneHeader(
+                    title = "Chat",
+                    subtitle = when {
+                        totalUnread > 0 -> "$totalUnread unread"
+                        rooms.isNotEmpty() -> "${rooms.size} conversations"
+                        else -> "DMs & listening groups"
+                    },
+                    isLive = totalUnread > 0,
+                    showStatusDot = totalUnread > 0,
+                    actions = {
+                        UndertoneCircleIconButton(
+                            onClick = {
+                                scope.launch { loadFriends() }
+                                showNewGroupModal = true
+                            },
+                            icon = Icons.Rounded.GroupAdd,
+                            contentDescription = "New group",
+                        )
+                        UndertoneCircleIconButton(
+                            onClick = {
+                                scope.launch { loadFriends() }
+                                showNewMessageModal = true
+                            },
+                            icon = Icons.Rounded.Add,
+                            contentDescription = "New message",
+                            containerColor = UndertoneAccentMuted,
+                            tint = UndertonePrimary,
+                        )
+                        UndertoneCircleIconButton(
+                            onClick = {
+                                isRefreshing = true
+                                scope.launch { refreshRooms(silent = false) }
+                            },
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh chats",
+                            tint = if (isRefreshing) UndertonePrimary else UndertoneTextSecondary,
+                        )
+                    },
+                )
+            }
         },
     ) { padding ->
         PullToRefreshBox(
@@ -1038,12 +1067,17 @@ fun ChatScreen(
                 contentPadding = PaddingValues(
                     start = UndertoneSpacing.ScreenHorizontal,
                     end = UndertoneSpacing.ScreenHorizontal,
-                    top = UndertoneSpacing.Xs,
+                    top = if (embedded) 0.dp else UndertoneSpacing.Xs,
                     bottom = if (showMiniBar) 168.dp else 100.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                if (topContent != null) {
+                    item(key = "embedded_top_content") {
+                        topContent()
+                    }
+                }
                 pendingSharedTrack?.let { pending ->
                     item(key = "pending_share_banner") {
                         Row(
@@ -1518,14 +1552,14 @@ private fun NewGroupModal(
                 label = "Group name",
                 value = name,
                 onValueChange = { name = it },
-                placeholder = "e.g. Late Night Vinyl",
+                placeholder = "Group name",
                 maxLength = 48,
             )
             OndaTextInput(
-                label = "Vibe subtitle (optional)",
+                label = "Subtitle (optional)",
                 value = subtitle,
                 onValueChange = { subtitle = it },
-                placeholder = "e.g. ambient & jazz after midnight",
+                placeholder = "Short description",
                 maxLength = 80,
             )
             if (friends.isNotEmpty()) {

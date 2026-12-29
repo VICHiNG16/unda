@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, EyeOff, Home, Loader2, MessageCircle, Settings, User, Users } from 'lucide-react';
+import { Eye, EyeOff, Home, Loader2, Settings, User, Users } from 'lucide-react';
 import { BrandLogo, FloatingMiniPlayer } from './components/Shared';
 import { ShareTrackModal } from './components/SocialShared';
 import {
@@ -20,6 +20,7 @@ import {
 import { enrichFeedItem } from './lib/feedStatus';
 import { previewPlayer, PreviewState } from './lib/previewPlayer';
 import {
+  getProfileByUsername,
   jsonToAnthem,
   jsonToTrackList,
   listChatRooms,
@@ -37,15 +38,15 @@ import {
   supabase,
 } from './lib/supabase';
 import { AuthView } from './views/AuthView';
-import { ChatView } from './views/ChatView';
+import { CircleView } from './views/CircleView';
 import { FeedView } from './views/FeedView';
-import { FriendsView } from './views/FriendsView';
 import { InviteLandingView } from './views/InviteLandingView';
 import { ProfileView } from './views/ProfileView';
 import { SettingsView } from './views/SettingsView';
+import { SharedProfileLandingView } from './views/SharedProfileLandingView';
 
-type TabRoute = 'feed' | 'chat' | 'friends' | 'profile' | 'settings';
-const NAV_TABS: readonly TabRoute[] = ['feed', 'chat', 'friends', 'profile', 'settings'];
+type TabRoute = 'feed' | 'friends' | 'profile' | 'settings';
+const NAV_TABS: readonly TabRoute[] = ['feed', 'friends', 'profile', 'settings'];
 
 function buildWebBaseUrl(): string {
   const cleanPath = window.location.pathname
@@ -62,6 +63,15 @@ function parseInviteFromLocation(): string | null {
   if (hashMatch?.[1]) return decodeURIComponent(hashMatch[1]);
   const qs = new URLSearchParams(window.location.search).get('invite');
   return qs?.trim() || null;
+}
+
+function parseSharedUsernameFromLocation(): string | null {
+  const pathMatch = window.location.pathname.match(/\/u\/([^/?#]+)/i);
+  if (pathMatch?.[1]) return decodeURIComponent(pathMatch[1]).replace(/^@+/, '');
+  const hashMatch = window.location.hash.match(/^#\/u\/([^/?#]+)/i);
+  if (hashMatch?.[1]) return decodeURIComponent(hashMatch[1]).replace(/^@+/, '');
+  const qs = new URLSearchParams(window.location.search).get('u');
+  return qs?.trim().replace(/^@+/, '') || null;
 }
 
 function aggregateReactions(
@@ -271,6 +281,10 @@ export function App() {
   } | null>(null);
   const bridgeRedirectedRef = useRef(false);
   const [inviteCode, setInviteCode] = useState<string | null>(() => parseInviteFromLocation());
+  const [sharedUsername, setSharedUsername] = useState<string | null>(() => parseSharedUsernameFromLocation());
+  const notifBaselineInitRef = useRef(false);
+  const notifRoomTsRef = useRef<Map<string, number>>(new Map());
+  const notifReqIdsRef = useRef<Set<string>>(new Set());
   const [tab, setTab] = useState<TabRoute>('feed');
   const [viewingUserId, setViewingUserId] = useState<string | null>(null);
   const [preferredPlatform, setPreferredPlatform] = useState<StreamingPlatformId>(() => {
@@ -391,9 +405,9 @@ export function App() {
     }
   }, [sessionUserId]);
 
-  const loadAllLive = useCallback(async (uid: string) => {
+  const loadAllLive = useCallback(async (uid: string, opts?: { silent?: boolean }) => {
     if (!supabase) return;
-    setFeedLoading(true);
+    if (!opts?.silent) setFeedLoading(true);
     try {
       const [{ data: prof }, { data: fRows, error: fErr }, { data: reqRows }] = await Promise.all([
         supabase
@@ -468,11 +482,69 @@ export function App() {
 
       // Fetch social chat rooms & feed posts in parallel (non-fatal)
       Promise.all([
-        listChatRooms().then(setChatRooms).catch(() => {}),
+        listChatRooms().then((rooms) => {
+          setChatRooms(rooms);
+          if (
+            notifBaselineInitRef.current
+            && document.hidden
+            && localStorage.getItem('ut_web_notifications') === '1'
+            && 'Notification' in window
+            && Notification.permission === 'granted'
+          ) {
+            rooms.forEach((r) => {
+              const ts = r.lastMessageAt ? Date.parse(r.lastMessageAt) : 0;
+              const prev = notifRoomTsRef.current.get(r.roomId) ?? 0;
+              if (r.unreadCount > 0 && ts > prev) {
+                const n = new Notification(r.title || 'New message', {
+                  body: r.lastMessagePreview || 'Sent a message',
+                });
+                n.onclick = () => {
+                  window.focus();
+                  setTab('friends');
+                  setActiveRoomId(r.roomId);
+                  n.close();
+                };
+              }
+            });
+          }
+          const nextMap = new Map(notifRoomTsRef.current);
+          rooms.forEach((r) => {
+            const ts = r.lastMessageAt ? Date.parse(r.lastMessageAt) : 0;
+            if (ts > (nextMap.get(r.roomId) ?? 0)) nextMap.set(r.roomId, ts);
+          });
+          notifRoomTsRef.current = nextMap;
+        }).catch(() => {}),
         listFeedPosts({ limit: 30 }).then(setFeedPosts).catch(() => {}),
       ]);
+
+      // Notify on new incoming friend requests when tab is hidden
+      const incomingReqList = (Array.isArray(reqRows) ? reqRows : []).filter((r) => Boolean(r.incoming));
+      if (
+        notifBaselineInitRef.current
+        && document.hidden
+        && localStorage.getItem('ut_web_notifications') === '1'
+        && 'Notification' in window
+        && Notification.permission === 'granted'
+      ) {
+        incomingReqList.forEach((req) => {
+          const fromId = String(req.user_id ?? '');
+          if (fromId && !notifReqIdsRef.current.has(fromId)) {
+            const label = (req.display_name as string | null) || `@${String(req.username ?? '')}`;
+            const n = new Notification('New friend request', {
+              body: `${label} wants to connect with you on Unda.`,
+            });
+            n.onclick = () => {
+              window.focus();
+              setTab('friends');
+              n.close();
+            };
+          }
+        });
+      }
+      notifReqIdsRef.current = new Set(incomingReqList.map((r) => String(r.user_id ?? '')).filter(Boolean));
+      notifBaselineInitRef.current = true;
     } finally {
-      setFeedLoading(false);
+      if (!opts?.silent) setFeedLoading(false);
     }
   }, []);
 
@@ -637,14 +709,35 @@ export function App() {
     }
   }, [sessionUserId, localListens, localHistoryDays]);
 
-  // Lightweight background refresh for unread chat pill badges
+  // Automatic silent refresh for feed, posts, live friends, requests & chat unread counts
   useEffect(() => {
     if (!sessionUserId || !supabase) return;
-    const id = window.setInterval(() => {
-      if (!document.hidden) refreshChatRooms();
-    }, 25_000);
-    return () => window.clearInterval(id);
-  }, [sessionUserId, refreshChatRooms]);
+    const runSilent = () => {
+      loadAllLive(sessionUserId, { silent: true });
+    };
+    const id = window.setInterval(runSilent, 20_000);
+    document.addEventListener('visibilitychange', runSilent);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', runSilent);
+    };
+  }, [sessionUserId, loadAllLive]);
+
+  // Resolve shared /u/<username> link once signed in
+  useEffect(() => {
+    if (!authReady || !sessionUserId || !sharedUsername) return;
+    const target = sharedUsername;
+    getProfileByUsername(target)
+      .then((card) => {
+        clearSharedUsername();
+        openProfile(card.id);
+      })
+      .catch(() => {
+        clearSharedUsername();
+        notify(`Could not find @${target}.`, true);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, sessionUserId, sharedUsername]);
 
   const handleToggleVibe = useCallback(
     async (item: FeedItem, emoji: VibeEmoji) => {
@@ -744,7 +837,7 @@ export function App() {
         setViewingUserId(null);
         setFriendDetail(null);
         setActiveRoomId(roomId);
-        setTab('chat');
+        setTab('friends');
       } catch (err) {
         notify(mapAuthError(err), true);
       }
@@ -778,8 +871,34 @@ export function App() {
     }
   }
 
+  function clearSharedUsername() {
+    setSharedUsername(null);
+    if (window.location.hash.startsWith('#/u/')) window.location.hash = '';
+    if (window.location.search.includes('u=')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }
+
   if (!authReady) {
     return <div className="app-shell" />;
+  }
+
+  if (sharedUsername && !sessionUserId && !showAuth) {
+    return (
+      <div className="app-shell">
+        <SharedProfileLandingView
+          username={sharedUsername}
+          preferredPlatform={preferredPlatform}
+          previewState={previewState}
+          onTogglePreview={(key, track) => previewPlayer.toggle(key, track)}
+          onSignInToAdd={(u) => {
+            setSharedUsername(u);
+            setShowAuth(true);
+          }}
+          onDismiss={clearSharedUsername}
+        />
+      </div>
+    );
   }
 
   if (inviteCode) {
@@ -1024,7 +1143,7 @@ export function App() {
       )}
 
       <div
-        key={viewingUserId ? `friend-${viewingUserId}` : tab === 'chat' && activeRoomId ? `chat-${activeRoomId}` : tab}
+        key={viewingUserId ? `friend-${viewingUserId}` : tab === 'friends' && activeRoomId ? `chat-${activeRoomId}` : tab}
         className="view-transition"
       >
       {viewingUserId && friendDetail ? (
@@ -1040,6 +1159,15 @@ export function App() {
           onBack={() => { setViewingUserId(null); setFriendDetail(null); }}
           onTogglePreview={(key, track) => previewPlayer.toggle(key, track)}
           onMessageFriend={() => handleMessageFriend(viewingUserId)}
+          onAddFriend={async (uname) => {
+            if (!supabase || !sessionUserId) return;
+            const { error } = await supabase.rpc('send_friend_request', { p_username: uname });
+            if (error) {
+              notify(mapAuthError(error), true);
+              throw error;
+            }
+            notify(`Friend request sent to @${uname}.`);
+          }}
           onSendToChat={(track) => setShareToChatTrack(track)}
           onPostToFeed={handlePostToFeedShortcut}
           onRemoveFriend={async () => {
@@ -1116,14 +1244,16 @@ export function App() {
           }}
           onNotify={notify}
         />
-      ) : tab === 'chat' ? (
-        <ChatView
+      ) : tab === 'friends' ? (
+        <CircleView
           isSignedIn={Boolean(sessionUserId)}
           currentUserId={sessionUserId}
           rooms={chatRooms}
           roomsLoading={chatRoomsLoading}
           activeRoomId={activeRoomId}
           friends={friends}
+          requests={requests}
+          feedItems={feedItems}
           archiveTracks={myArchiveTracks}
           favoriteTracks={myFavoriteTracks}
           nowPlayingTrack={myDetail?.nowPlaying?.track ?? null}
@@ -1131,18 +1261,9 @@ export function App() {
           previewState={previewState}
           nowMs={nowMs}
           onSelectRoom={setActiveRoomId}
-          onRefreshRooms={refreshChatRooms}
-          onTogglePreview={(key, track) => previewPlayer.toggle(key, track)}
-          onOpenProfile={openProfile}
-          onOpenAuth={() => setShowAuth(true)}
-          onNotify={notify}
-        />
-      ) : tab === 'friends' ? (
-        <FriendsView
-          isSignedIn={Boolean(sessionUserId)}
-          friends={friends}
-          requests={requests}
-          feedItems={feedItems}
+          onRefreshAll={async () => {
+            if (sessionUserId) await loadAllLive(sessionUserId, { silent: true });
+          }}
           onSearchUsers={handleSearchUsers}
           onSendRequest={async (username) => {
             if (!supabase || !sessionUserId) return;
@@ -1150,7 +1271,7 @@ export function App() {
             if (error) notify(mapAuthError(error), true);
             else {
               notify(`Request sent to @${username}`);
-              loadAllLive(sessionUserId);
+              loadAllLive(sessionUserId, { silent: true });
             }
           }}
           onRespondRequest={async (userId, accept) => {
@@ -1159,7 +1280,7 @@ export function App() {
             if (error) notify(mapAuthError(error), true);
             else {
               notify(accept ? 'Request accepted.' : 'Request updated.');
-              loadAllLive(sessionUserId);
+              loadAllLive(sessionUserId, { silent: true });
             }
           }}
           onCreateInviteLink={async () => {
@@ -1174,11 +1295,12 @@ export function App() {
             if (error) notify(mapAuthError(error), true);
             else {
               notify('Invite accepted.');
-              loadAllLive(sessionUserId);
+              loadAllLive(sessionUserId, { silent: true });
             }
           }}
-          onOpenProfile={openProfile}
           onMessageFriend={handleMessageFriend}
+          onTogglePreview={(key, track) => previewPlayer.toggle(key, track)}
+          onOpenProfile={openProfile}
           onOpenAuth={() => setShowAuth(true)}
           onNotify={notify}
         />
@@ -1381,7 +1503,7 @@ export function App() {
               setViewingUserId(null);
               setFriendDetail(null);
               setActiveRoomId(roomId);
-              setTab('chat');
+              setTab('friends');
               notify('Track sent.');
             } catch (err) {
               notify(String((err as Error)?.message ?? err), true);
@@ -1395,7 +1517,7 @@ export function App() {
               setViewingUserId(null);
               setFriendDetail(null);
               setActiveRoomId(roomId);
-              setTab('chat');
+              setTab('friends');
               notify('Track sent.');
             } catch (err) {
               notify(String((err as Error)?.message ?? err), true);
@@ -1430,28 +1552,22 @@ export function App() {
           </button>
           <button
             type="button"
-            className={`nav-item ${!viewingUserId && tab === 'chat' ? 'active' : ''}`}
+            className={`nav-item ${!viewingUserId && tab === 'friends' ? 'active' : ''}`}
             onClick={() => {
               setViewingUserId(null);
               setFriendDetail(null);
-              setTab('chat');
-              if (sessionUserId) refreshChatRooms();
+              setActiveRoomId(null);
+              setTab('friends');
+              if (sessionUserId) loadAllLive(sessionUserId, { silent: true });
             }}
-          >
-            <MessageCircle size={18} strokeWidth={!viewingUserId && tab === 'chat' ? 2.1 : 1.7} />
-            Chat
-            {totalUnreadChat > 0 && (
-              <span className="nav-badge">{totalUnreadChat > 99 ? '99+' : totalUnreadChat}</span>
-            )}
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${!viewingUserId && tab === 'friends' ? 'active' : ''}`}
-            onClick={() => { setViewingUserId(null); setFriendDetail(null); setTab('friends'); }}
           >
             <Users size={18} strokeWidth={!viewingUserId && tab === 'friends' ? 2.1 : 1.7} />
             Friends
-            {incomingCount > 0 && <span className="nav-badge">{incomingCount > 9 ? '9+' : incomingCount}</span>}
+            {(incomingCount + totalUnreadChat) > 0 && (
+              <span className="nav-badge">
+                {(incomingCount + totalUnreadChat) > 99 ? '99+' : (incomingCount + totalUnreadChat)}
+              </span>
+            )}
           </button>
           <button
             type="button"

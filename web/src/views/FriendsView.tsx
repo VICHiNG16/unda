@@ -28,6 +28,8 @@ interface FriendsViewProps {
   onMessageFriend: (userId: string) => void;
   onOpenAuth: () => void;
   onNotify: (text: string, isError?: boolean) => void;
+  embedded?: boolean;
+  externalInviteTick?: number;
 }
 
 export const FriendsView: React.FC<FriendsViewProps> = ({
@@ -44,6 +46,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   onMessageFriend,
   onOpenAuth,
   onNotify,
+  embedded = false,
+  externalInviteTick = 0,
 }) => {
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
@@ -56,6 +60,23 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const [copied, setCopied] = useState(false);
   const [codeInput, setCodeInput] = useState('');
   const [redeemBusy, setRedeemBusy] = useState(false);
+
+  useEffect(() => {
+    if (externalInviteTick > 0) {
+      setInviteTab('send');
+      setCopied(false);
+      setCodeInput('');
+      setInviteOpen(true);
+      if (!inviteUrl && !inviteLoading) {
+        setInviteLoading(true);
+        onCreateInviteLink()
+          .then((url) => setInviteUrl(url))
+          .catch((err) => onNotify(String((err as Error)?.message ?? err), true))
+          .finally(() => setInviteLoading(false));
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalInviteTick]);
 
   useEffect(() => {
     if (!isSignedIn) return;
@@ -151,56 +172,30 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     window.setTimeout(() => setCopied(false), 2000);
   }
 
-  return (
+  const bodyContent = (
     <>
-      <header className="top-bar">
-        <div>
-          <h1>Friends</h1>
-          <div className="top-bar-sub muted">
-            <span className="tnum">{friends.length}</span> in circle
-            {liveCount > 0 && (
-              <>
-                <span>·</span>
-                <span style={{ color: 'var(--primary)' }}>{liveCount} live</span>
-              </>
-            )}
-          </div>
-        </div>
-        <div className="top-actions">
+      <div className="input-wrap">
+        <span className="input-icon-left"><Search size={15} /></span>
+        <input
+          className="input pill with-left with-right"
+          placeholder="Search by name or @username..."
+          aria-label="Search users"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        {query && (
           <button
             type="button"
-            className="btn btn-sage-soft btn-sm"
-            onClick={() => openInviteModal('send')}
+            className="icon-btn sm input-icon-right"
+            aria-label="Clear search"
+            onClick={() => setQuery('')}
           >
-            <QrCode size={14} />
-            Invite
+            <X size={15} />
           </button>
-        </div>
-      </header>
+        )}
+      </div>
 
-      <main className="content">
-        <div className="input-wrap">
-          <span className="input-icon-left"><Search size={15} /></span>
-          <input
-            className="input pill with-left with-right"
-            placeholder="Search by name or @username..."
-            aria-label="Search users"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          {query && (
-            <button
-              type="button"
-              className="icon-btn sm input-icon-right"
-              aria-label="Clear search"
-              onClick={() => setQuery('')}
-            >
-              <X size={15} />
-            </button>
-          )}
-        </div>
-
-        {query.trim().length >= 2 && (
+      {query.trim().length >= 2 && (
           <>
             <div className="section-label muted">
               {searching ? 'SEARCHING...' : `RESULTS · ${results.length}`}
@@ -402,7 +397,42 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             );
           })
         )}
-      </main>
+    </>
+  );
+
+  return (
+    <>
+      {embedded ? (
+        bodyContent
+      ) : (
+        <>
+          <header className="top-bar">
+            <div>
+              <h1>Friends</h1>
+              <div className="top-bar-sub muted">
+                <span className="tnum">{friends.length}</span> in circle
+                {liveCount > 0 && (
+                  <>
+                    <span>·</span>
+                    <span style={{ color: 'var(--primary)' }}>{liveCount} live</span>
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="top-actions">
+              <button
+                type="button"
+                className="btn btn-sage-soft btn-sm"
+                onClick={() => openInviteModal('send')}
+              >
+                <QrCode size={14} />
+                Invite
+              </button>
+            </div>
+          </header>
+          <main className="content">{bodyContent}</main>
+        </>
+      )}
 
       {inviteOpen && (
         <div className="modal-backdrop" onClick={() => setInviteOpen(false)}>
@@ -496,7 +526,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 </div>
                 <input
                   className="input font-mono"
-                  placeholder="E.G. ABCD1234 or full link"
+                  placeholder="Invite code or link"
                   value={codeInput}
                   onChange={(e) => setCodeInput(e.target.value)}
                 />

@@ -2,6 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".UndertoneApp"
@@ -35,9 +41,12 @@
                 <data
                     android:host="invite"
                     android:scheme="unda" />
+                <data
+                    android:host="u"
+                    android:scheme="unda" />
             </intent-filter>
 
-            <!-- Verified App Link for invite codes (assetlinks.json hosted on GitHub Pages) -->
+            <!-- Verified App Links for invite codes & shareable profiles (assetlinks.json on GitHub Pages) -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -47,12 +56,24 @@
                     android:pathPrefix="/unda/i/"
                     android:scheme="https" />
                 <data
+                    android:host="viching16.github.io"
+                    android:pathPrefix="/unda/u/"
+                    android:scheme="https" />
+                <data
                     android:host="undertone.github.io"
                     android:pathPrefix="/i/"
                     android:scheme="https" />
                 <data
+                    android:host="undertone.github.io"
+                    android:pathPrefix="/u/"
+                    android:scheme="https" />
+                <data
                     android:host="unda.github.io"
                     android:pathPrefix="/i/"
+                    android:scheme="https" />
+                <data
+                    android:host="unda.github.io"
+                    android:pathPrefix="/u/"
                     android:scheme="https" />
             </intent-filter>
         </activity>
@@ -67,5 +88,25 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Optional user-controlled foreground keep-alive service for background sync & notifications -->
+        <service
+            android:name=".UndaBackgroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps music listening presence synced and delivers friend request and message notifications when the app is closed." />
+        </service>
+
+        <receiver
+            android:name=".BootCompletedReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

@@ -188,6 +188,8 @@ data class UserPrivacySettings(
     val preferredPlatform: StreamingPlatform = StreamingPlatform.SPOTIFY,
     val historyDays: Int = 30,
     val scrobbleMode: ScrobbleMode = ScrobbleMode.STANDARD_LASTFM,
+    val backgroundSyncEnabled: Boolean = true,
+    val pushNotificationsEnabled: Boolean = true,
 )
 
 @Serializable
@@ -277,4 +279,94 @@ data class AppUpdateInfo(
     val apkDownloadUrl: String? = null,
     val sha256Checksum: String? = null,
     val checkedAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class SharedProfileCard(
+    val id: String,
+    val username: String,
+    val displayName: String? = null,
+    val bio: String = "",
+    val anthem: AnthemTrack? = null,
+    val favoriteTracks: List<TrackSummary> = emptyList(),
+    val isSelf: Boolean = false,
+    val isFriend: Boolean = false,
+    val requestStatus: String = "none", // "none" | "outgoing" | "incoming"
+)
+
+@Serializable
+data class AdminDashboardMetrics(
+    val totalUsers: Int = 0,
+    val active24h: Int = 0,
+    val active7d: Int = 0,
+    val liveNow: Int = 0,
+    val totalListens: Int = 0,
+    val totalRooms: Int = 0,
+    val totalGroups: Int = 0,
+    val totalMessages: Int = 0,
+    val totalPosts: Int = 0,
+    val openFeedback: Int = 0,
+    val openAlerts: Int = 0,
+    val matchReportsCount: Int = 0,
+)
+
+@Serializable
+data class AdminFeedbackEntry(
+    val id: Long,
+    val userId: String? = null,
+    val username: String = "unknown",
+    val category: String = "",
+    val rating: Int? = null,
+    val message: String = "",
+    val platform: String = "",
+    val appVersion: String = "",
+    val status: String = "new",
+    val githubIssueUrl: String? = null,
+    val createdAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class AdminMatchReportEntry(
+    val id: Long,
+    val reporterUsername: String = "unknown",
+    val rawArtist: String = "",
+    val rawTitle: String = "",
+    val note: String = "",
+    val createdAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class AdminOpsAlertEntry(
+    val id: Long,
+    val kind: String = "",
+    val message: String = "",
+    val resolved: Boolean = false,
+    val createdAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class AdminRecentUserEntry(
+    val id: String,
+    val username: String,
+    val displayName: String? = null,
+    val email: String = "",
+    val sharing: Int = 1,
+    val createdAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class AdminAppConfigState(
+    val minSupportedVersion: Int = 1,
+    val killSwitch: Boolean = false,
+    val killSwitchMessage: String? = null,
+)
+
+@Serializable
+data class AdminDashboardData(
+    val metrics: AdminDashboardMetrics = AdminDashboardMetrics(),
+    val feedback: List<AdminFeedbackEntry> = emptyList(),
+    val matchReports: List<AdminMatchReportEntry> = emptyList(),
+    val opsAlerts: List<AdminOpsAlertEntry> = emptyList(),
+    val recentUsers: List<AdminRecentUserEntry> = emptyList(),
+    val appConfig: AdminAppConfigState = AdminAppConfigState(),
 )

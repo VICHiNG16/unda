@@ -310,3 +310,85 @@ export function formatRelativeListenTime(playedAtMs: number, nowMs = Date.now())
 export function isTrackResolved(track: TrackSummary): boolean {
   return Boolean(track.id || track.deezerId || track.itunesId);
 }
+
+export interface SharedProfileCard {
+  id: string;
+  username: string;
+  displayName?: string | null;
+  bio: string;
+  anthemTrack?: AnthemTrack | null;
+  favoriteTracks: TrackSummary[];
+  isSelf: boolean;
+  isFriend: boolean;
+  requestStatus: 'none' | 'outgoing' | 'incoming';
+}
+
+export interface AdminDashboardMetrics {
+  totalUsers: number;
+  active24h: number;
+  active7d: number;
+  liveNow: number;
+  totalListens: number;
+  totalRooms: number;
+  totalGroups: number;
+  totalMessages: number;
+  totalPosts: number;
+  openFeedback: number;
+  openAlerts: number;
+  matchReportsCount: number;
+}
+
+export interface AdminFeedbackEntry {
+  id: number;
+  userId?: string | null;
+  username: string;
+  category: string;
+  rating: number | null;
+  message: string;
+  platform: string;
+  appVersion: string;
+  status: FeedbackStatus;
+  githubIssueUrl?: string | null;
+  createdAt: string;
+}
+
+export interface AdminMatchReportEntry {
+  id: number;
+  reporterUsername: string;
+  rawArtist: string;
+  rawTitle: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface AdminOpsAlertEntry {
+  id: number;
+  kind: string;
+  message: string;
+  resolved: boolean;
+  createdAt: string;
+}
+
+export interface AdminRecentUserEntry {
+  id: string;
+  username: string;
+  displayName?: string | null;
+  email: string;
+  sharing: number;
+  createdAt: string;
+}
+
+export interface AdminAppConfigState {
+  minSupportedVersion: number;
+  killSwitch: boolean;
+  killSwitchMessage?: string | null;
+}
+
+export interface AdminDashboardData {
+  metrics: AdminDashboardMetrics;
+  feedback: AdminFeedbackEntry[];
+  matchReports: AdminMatchReportEntry[];
+  opsAlerts: AdminOpsAlertEntry[];
+  recentUsers: AdminRecentUserEntry[];
+  appConfig: AdminAppConfigState;
+}

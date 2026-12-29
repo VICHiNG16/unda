@@ -120,6 +120,10 @@ fun FriendsScreen(
     feedRepository: FeedRepository? = null,
     onOpenAuth: () -> Unit = {},
     onMessageFriend: ((String) -> Unit)? = null,
+    embedded: Boolean = false,
+    inviteTrigger: Int = 0,
+    refreshTrigger: Int = 0,
+    topContent: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -260,6 +264,19 @@ fun FriendsScreen(
         }
     }
 
+    LaunchedEffect(inviteTrigger) {
+        if (inviteTrigger > 0 && isSignedIn) {
+            openInviteModal(InviteModalTab.SEND)
+        }
+    }
+
+    LaunchedEffect(refreshTrigger) {
+        if (refreshTrigger > 0 && isSignedIn) {
+            isRefreshing = true
+            load()
+        }
+    }
+
     val friendIds = remember(friends) { friends.map { it.userId }.toSet() }
     val incomingRequestIds = remember(requests) { requests.filter { it.incoming }.map { it.userId }.toSet() }
     val outgoingRequestIds = remember(requests) { requests.filter { !it.incoming }.map { it.userId }.toSet() }
@@ -291,44 +308,46 @@ fun FriendsScreen(
         containerColor = UndertoneBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            UndertoneHeader(
-                title = "Friends",
-                subtitle = if (isSignedIn) headerSubtitle else "sign in to connect",
-                isLive = isSignedIn && liveCount > 0,
-                showBottomDivider = false,
-                actions = {
-                    if (isSignedIn) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .padding(end = UndertoneSpacing.Xs)
-                                .heightIn(min = 36.dp)
-                                .clip(CircleShape)
-                                .background(UndertoneAccentMuted)
-                                .clickable { openInviteModal(InviteModalTab.SEND) }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.QrCode2,
-                                contentDescription = null,
-                                tint = UndertonePrimary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = "Invite",
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    color = UndertonePrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp,
-                                    letterSpacing = 0.2.sp,
-                                ),
-                                maxLines = 1,
-                            )
+            if (!embedded) {
+                UndertoneHeader(
+                    title = "Friends",
+                    subtitle = if (isSignedIn) headerSubtitle else "sign in to connect",
+                    isLive = isSignedIn && liveCount > 0,
+                    showBottomDivider = false,
+                    actions = {
+                        if (isSignedIn) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .padding(end = UndertoneSpacing.Xs)
+                                    .heightIn(min = 36.dp)
+                                    .clip(CircleShape)
+                                    .background(UndertoneAccentMuted)
+                                    .clickable { openInviteModal(InviteModalTab.SEND) }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.QrCode2,
+                                    contentDescription = null,
+                                    tint = UndertonePrimary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = "Invite",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        color = UndertonePrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        letterSpacing = 0.2.sp,
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
                         }
-                    }
-                },
-            )
+                    },
+                )
+            }
         },
     ) { padding ->
         if (!isSignedIn) {
@@ -401,12 +420,17 @@ fun FriendsScreen(
                 contentPadding = PaddingValues(
                     start = UndertoneSpacing.ScreenHorizontal,
                     end = UndertoneSpacing.ScreenHorizontal,
-                    top = UndertoneSpacing.Xs,
+                    top = if (embedded) 0.dp else UndertoneSpacing.Xs,
                     bottom = 100.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(UndertoneSpacing.SectionGap),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                if (topContent != null) {
+                    item(key = "embedded_top_content") {
+                        topContent()
+                    }
+                }
                 item(key = "search_bar") {
                     UndertoneSearchField(
                         value = searchQuery,

@@ -1,6 +1,7 @@
 package app.undertone.core.data.repository
 
 import android.content.Context
+import android.os.PowerManager
 import app.undertone.core.data.local.CachedFeedEntity
 import app.undertone.core.data.local.FeedCacheDao
 import app.undertone.core.data.local.LocalListenDao
@@ -138,7 +139,7 @@ private object PublicArtworkLookup {
 }
 
 class OutboxRepositoryImpl(
-    context: Context,
+    private val context: Context,
     outboxDao: OutboxDao,
     prefs: UserPreferencesDataSource,
     supabaseClient: SupabaseClient?,
@@ -186,7 +187,22 @@ class OutboxRepositoryImpl(
         coordinator.enqueueListen(listen, playedAtEpochMs)
     }
 
-    override suspend fun flushNow(): Boolean = coordinator.flushNow()
+    override suspend fun flushNow(): Boolean {
+        val wakeLock = runCatching {
+            val pm = context.getSystemService(PowerManager::class.java)
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "unda:outbox_flush")?.apply {
+                setReferenceCounted(false)
+                acquire(4_000L)
+            }
+        }.getOrNull()
+        return try {
+            coordinator.flushNow()
+        } finally {
+            runCatching {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            }
+        }
+    }
 }
 
 class AuthRepositoryImpl(
@@ -1256,6 +1272,14 @@ class SettingsRepositoryImpl(
 
     override suspend fun setScrobbleMode(mode: ScrobbleMode) {
         prefs.setScrobbleMode(mode)
+    }
+
+    override suspend fun setBackgroundSyncEnabled(enabled: Boolean) {
+        prefs.setBackgroundSyncEnabled(enabled)
+    }
+
+    override suspend fun setPushNotificationsEnabled(enabled: Boolean) {
+        prefs.setPushNotificationsEnabled(enabled)
     }
 
     override suspend fun setOnboardingCompleted(completed: Boolean) {

@@ -49,6 +49,7 @@ interface ProfileViewProps {
   onReactivateVisibility?: () => Promise<void>;
   onTogglePreview: (key: string, track: TrackSummary) => void;
   onMessageFriend?: () => void;
+  onAddFriend?: (username: string) => Promise<void>;
   onSendToChat?: (track: TrackSummary) => void;
   onPostToFeed?: (track: TrackSummary) => void;
   onSaveCustomization?: (params: {
@@ -81,6 +82,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onReactivateVisibility,
   onTogglePreview,
   onMessageFriend,
+  onAddFriend,
   onSendToChat,
   onPostToFeed,
   onSaveCustomization,
@@ -97,6 +99,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [pubTitle, setPubTitle] = useState('');
   const [pubArtist, setPubArtist] = useState('');
   const [pubBusy, setPubBusy] = useState(false);
+  const [addBusy, setAddBusy] = useState(false);
+  const [reqSent, setReqSent] = useState(false);
 
   // Customize modal state
   const [showCustomize, setShowCustomize] = useState(false);
@@ -199,16 +203,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   );
 
   async function shareProfile() {
-    const np = detail.nowPlaying;
-    const text = np
-      ? `${detail.profile.displayName || detail.profile.username} (@${detail.profile.username}) is listening to "${np.track.title}" by ${np.track.artist} on Unda`
-      : `Follow @${detail.profile.username} on Unda`;
+    const profileUrl = `https://viching16.github.io/unda/u/${encodeURIComponent(detail.profile.username)}`;
+    const text = `Add @${detail.profile.username} on Unda`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: 'Unda', text });
+        await navigator.share({ title: 'Unda', text, url: profileUrl });
       } else {
-        await navigator.clipboard.writeText(text);
-        onNotify('Profile copied to clipboard.');
+        await navigator.clipboard.writeText(profileUrl);
+        onNotify('Profile link copied to clipboard.');
       }
     } catch {
       // cancelled
@@ -254,6 +256,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             >
               <MessageCircle size={13} />
               Message
+            </button>
+          )}
+          {!isOwnProfile && !detail.isFriend && isSignedIn && onAddFriend && (
+            <button
+              type="button"
+              className={reqSent ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm'}
+              disabled={reqSent || addBusy}
+              onClick={async () => {
+                setAddBusy(true);
+                try {
+                  await onAddFriend(detail.profile.username);
+                  setReqSent(true);
+                } finally {
+                  setAddBusy(false);
+                }
+              }}
+            >
+              {reqSent ? 'Request sent' : addBusy ? 'Sending...' : 'Add friend'}
             </button>
           )}
           {isOwnProfile && isSignedIn && onSaveCustomization && (
@@ -335,19 +355,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   ? `ON THIS DEVICE · ${detail.profile.historyDays}D ARCHIVE`
                   : `@${detail.profile.username} · ${detail.profile.historyDays}D ARCHIVE`}
               </span>
-              {(profileVibe || profileBio) && (
+              {profileBio && (
                 <div className="col" style={{ gap: 6, marginTop: 6 }}>
-                  {profileVibe && (
-                    <div>
-                      <span className="badge accent">
-                        <Sparkles size={10} />
-                        {profileVibe}
-                      </span>
-                    </div>
-                  )}
-                  {profileBio && (
-                    <p className="profile-bio">{profileBio}</p>
-                  )}
+                  <p className="profile-bio">{profileBio}</p>
                 </div>
               )}
             </div>
@@ -393,11 +403,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           ) : null}
         </div>
 
-        {/* Pinned Anthem Card */}
+        {/* Pinned Song Card */}
         {profileAnthem && (
           <section className="setting-group">
             <div className="setting-group-header">
-              <span className="setting-group-title" style={{ color: 'var(--primary)' }}>ANTHEM</span>
+              <span className="setting-group-title" style={{ color: 'var(--primary)' }}>PINNED SONG</span>
               {isOwnProfile && isSignedIn && onSaveCustomization && (
                 <button
                   type="button"
@@ -423,7 +433,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     type="button"
                     className="icon-btn sm"
                     style={{ color: 'var(--primary)' }}
-                    aria-label="Send anthem to chat"
+                    aria-label="Send pinned song to chat"
                     title="Send to chat"
                     onClick={() => onSendToChat(profileAnthem)}
                   >
@@ -810,7 +820,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           >
             <div className="row-between">
               <div className="col" style={{ gap: 2 }}>
-                <span className="mono-label tertiary">IDENTITY & TASTE</span>
                 <h3 className="modal-title">Customize profile</h3>
               </div>
               <button type="button" className="icon-btn surface" aria-label="Close" onClick={() => setShowCustomize(false)}>
@@ -846,34 +855,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
               </div>
 
-              <div className="col" style={{ gap: 7 }}>
-                <label className="label-txt" htmlFor="cust-vibe" style={{ marginBottom: 0 }}>Vibe tag</label>
-                <input
-                  id="cust-vibe"
-                  className="input"
-                  maxLength={32}
-                  placeholder="e.g. late night, vinyl mode"
-                  value={custVibe}
-                  onChange={(e) => setCustVibe(e.target.value)}
-                />
-                <div className="chip-row">
-                  {VIBE_SUGGESTIONS.map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      className={`chip ${custVibe.toLowerCase() === v ? 'selected' : ''}`}
-                      style={{ padding: '4px 10px', fontSize: 11.5 }}
-                      onClick={() => setCustVibe(custVibe.toLowerCase() === v ? '' : v)}
-                    >
-                      {v}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <div className="col" style={{ gap: 8 }}>
                 <div className="row-between">
-                  <span className="label-txt" style={{ marginBottom: 0 }}>Pinned Anthem</span>
+                  <span className="label-txt" style={{ marginBottom: 0 }}>Pinned song</span>
                   {custAnthem && (
                     <button
                       type="button"
@@ -910,7 +894,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <input
                       className="input"
                       maxLength={80}
-                      placeholder="Short note on why this is your anthem (optional)"
+                      placeholder="Short note (optional)"
                       value={custAnthemNote}
                       onChange={(e) => setCustAnthemNote(e.target.value)}
                     />
@@ -922,7 +906,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     onClick={() => setPickerMode('anthem')}
                   >
                     <Music size={14} />
-                    Pick Anthem from Archive
+                    Pick song from Archive
                   </button>
                 )}
               </div>
@@ -999,7 +983,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
       {pickerMode && (
         <TrackPickerModal
-          title={pickerMode === 'anthem' ? 'Pick your Anthem' : 'Add Favorite Track'}
+          title={pickerMode === 'anthem' ? 'Pick your pinned song' : 'Add Favorite Track'}
           subtitle={
             pickerMode === 'anthem'
               ? 'Featured at the top of your profile.'
@@ -1072,13 +1056,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
             <input
               className="input"
-              placeholder="Artist (e.g. Daft Punk)"
+              placeholder="Artist"
               value={pubArtist}
               onChange={(e) => setPubArtist(e.target.value)}
             />
             <input
               className="input"
-              placeholder="Track title (e.g. One More Time)"
+              placeholder="Track title"
               value={pubTitle}
               onChange={(e) => setPubTitle(e.target.value)}
             />

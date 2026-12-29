@@ -153,6 +153,7 @@ fun ProfileScreen(
     onOpenAuth: (() -> Unit)? = null,
     socialRepository: SocialRepository? = null,
     onMessageUser: ((String) -> Unit)? = null,
+    onSendFriendRequest: (suspend (String) -> Result<Unit>)? = null,
     onShareTrackToChat: ((TrackSummary) -> Unit)? = null,
     onPostTrackToFeed: ((TrackSummary) -> Unit)? = null,
 ) {
@@ -174,6 +175,8 @@ fun ProfileScreen(
     var confirmBlock by remember { mutableStateOf(false) }
     var showCustomizeModal by remember { mutableStateOf(false) }
     var customizeError by remember { mutableStateOf<String?>(null) }
+    var friendRequestSent by remember(userId) { mutableStateOf(false) }
+    var isSendingFriendRequest by remember(userId) { mutableStateOf(false) }
 
     suspend fun loadProfile(silent: Boolean = false) {
         if (!silent) isLoading = true
@@ -327,9 +330,8 @@ fun ProfileScreen(
                     if (d != null && (!isOwnProfile || isSignedIn)) {
                         UndertoneCircleIconButton(
                             onClick = {
-                                val text = d.nowPlaying?.let { np ->
-                                    "${d.profile.displayName ?: d.profile.username} (@${d.profile.username}) is listening to \"${np.track.title}\" - ${np.track.artist} on Unda"
-                                } ?: "Check out @${d.profile.username} on Unda"
+                                val profileUrl = "https://viching16.github.io/unda/u/${d.profile.username}"
+                                val text = "Add @${d.profile.username} on Unda\n$profileUrl"
                                 val share = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, text)
@@ -654,41 +656,46 @@ fun ProfileScreen(
                                             ),
                                         )
                                     }
-                                }
-                            }
-
-                            if (d.profile.vibeTag.isNotBlank() || d.profile.bio.isNotBlank()) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    if (d.profile.vibeTag.isNotBlank()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(UndertoneAccentMuted)
-                                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                                        ) {
-                                            Text(
-                                                text = d.profile.vibeTag.uppercase(),
-                                                style = UndertoneLabelStyle.copy(
-                                                    fontSize = 9.sp,
-                                                    color = UndertonePrimary,
-                                                    letterSpacing = 0.7.sp,
-                                                ),
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                    if (d.profile.bio.isNotBlank()) {
+                                } else if (!isOwnProfile && !d.isFriend && isSignedIn && onSendFriendRequest != null) {
+                                    Spacer(Modifier.width(10.dp))
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (friendRequestSent) UndertoneSurfaceHigh else UndertonePrimary)
+                                            .clickable(enabled = !friendRequestSent && !isSendingFriendRequest) {
+                                                scope.launch {
+                                                    isSendingFriendRequest = true
+                                                    onSendFriendRequest(d.profile.username).onSuccess {
+                                                        friendRequestSent = true
+                                                    }
+                                                    isSendingFriendRequest = false
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    ) {
                                         Text(
-                                            text = d.profile.bio,
+                                            text = when {
+                                                friendRequestSent -> "Request sent"
+                                                isSendingFriendRequest -> "Sending..."
+                                                else -> "Add friend"
+                                            },
                                             style = MaterialTheme.typography.bodySmall.copy(
-                                                color = UndertoneTextPrimary.copy(alpha = 0.88f),
+                                                color = if (friendRequestSent) UndertoneTextSecondary else UndertoneOnPrimary,
+                                                fontWeight = FontWeight.Medium,
                                             ),
                                         )
                                     }
                                 }
+                            }
+
+                            if (d.profile.bio.isNotBlank()) {
+                                Text(
+                                    text = d.profile.bio,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = UndertoneTextPrimary.copy(alpha = 0.88f),
+                                    ),
+                                )
                             }
 
                             if (isOwnProfile) {
@@ -956,7 +963,7 @@ fun ProfileScreen(
                             val anthemKey = "profile_anthem_${d.profile.id}_${anthem.track.title}_${anthem.track.artist}"
                             val isCurrentAnthem = previewState.activeTrackKey == anthemKey
                             UndertoneSection(
-                                title = "Anthem",
+                                title = "Pinned song",
                                 trailingLabel = "PINNED",
                                 contentPadding = PaddingValues(10.dp),
                             ) {
@@ -1839,14 +1846,6 @@ private fun formatRelativeListenTime(playedAtMs: Long, nowMs: Long): String {
     }
 }
 
-private val VIBE_TAG_PRESETS = listOf(
-    "late night",
-    "vinyl head",
-    "ambient",
-    "club ready",
-    "lo-fi focus",
-)
-
 @Composable
 private fun CustomizeProfileModal(
     initialDisplayName: String,
@@ -1907,30 +1906,8 @@ private fun CustomizeProfileModal(
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OndaTextInput(
-                        label = "Vibe tag",
-                        value = vibeTag,
-                        onValueChange = { vibeTag = it },
-                        placeholder = "e.g. late night",
-                        maxLength = 32,
-                    )
-                    androidx.compose.foundation.lazy.LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        itemsIndexed(VIBE_TAG_PRESETS) { _, preset ->
-                            OndaPillChip(
-                                label = preset,
-                                selected = vibeTag.equals(preset, ignoreCase = true),
-                                onClick = { vibeTag = preset },
-                            )
-                        }
-                    }
-                }
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "PINNED ANTHEM",
+                        text = "PINNED SONG",
                         style = UndertoneLabelStyle.copy(
                             fontSize = 9.sp,
                             color = UndertoneTextTertiary,
@@ -1974,7 +1951,7 @@ private fun CustomizeProfileModal(
                             }
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Clear anthem",
+                                contentDescription = "Clear pinned song",
                                 tint = UndertoneTextSecondary,
                                 modifier = Modifier
                                     .size(16.dp)
@@ -1985,10 +1962,10 @@ private fun CustomizeProfileModal(
                             )
                         }
                         OndaTextInput(
-                            label = "Anthem note (optional)",
+                            label = "Song note (optional)",
                             value = anthemNote,
                             onValueChange = { anthemNote = it },
-                            placeholder = "Why this song defines your vibe",
+                            placeholder = "Add a short note",
                             maxLength = 80,
                         )
                     } else {
@@ -2009,7 +1986,7 @@ private fun CustomizeProfileModal(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = "Pick Anthem from Archive or custom",
+                                text = "Pick a song from Archive or custom",
                                 style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextPrimary),
                             )
                         }
@@ -2106,8 +2083,8 @@ private fun CustomizeProfileModal(
 
     if (showAnthemPicker) {
         OndaArchiveTrackPickerModal(
-            title = "Choose Anthem",
-            eyebrow = "PINNED ANTHEM",
+            title = "Choose pinned song",
+            eyebrow = "PINNED SONG",
             recentTracks = archiveTracks,
             favoriteTracks = favorites,
             allowCustomEntry = true,
