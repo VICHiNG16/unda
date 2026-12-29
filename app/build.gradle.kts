@@ -24,8 +24,8 @@ android {
         applicationId = "app.unda"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.7.0"
+        versionCode = 12
+        versionName = "0.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -102,6 +102,7 @@ dependencies {
 
     implementation(project(":feature:onboarding"))
     implementation(project(":feature:feed"))
+    implementation(project(":feature:chat"))
     implementation(project(":feature:friends"))
     implementation(project(":feature:profile"))
     implementation(project(":feature:settings"))

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, Eye, EyeOff, Loader2, X } from 'lucide-react';
 import { BrandLogo } from '../components/Shared';
 import {
+  extractFunctionError,
   getWebAuthRedirectUrl,
   INITIAL_URL_INFO,
   isGoogleProviderEnabled,
@@ -85,8 +86,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ onContinueWithoutAccount, on
       return;
     }
 
-    if (isSignUp && usernameStatus === 'invalid') {
-      setMessage({ text: 'Invalid username (3-24 characters: letters, numbers, _ or .).', isError: true });
+    if (isSignUp && (!username.trim() || usernameStatus !== 'ok')) {
+      setMessage({ text: 'Username is required (3-24 characters: letters, numbers, _ or .).', isError: true });
       return;
     }
 
@@ -98,11 +99,12 @@ export const AuthView: React.FC<AuthViewProps> = ({ onContinueWithoutAccount, on
           body: {
             email: trimmedEmail,
             password,
-            ...(username.trim() ? { username: username.trim().toLowerCase() } : {}),
+            username: username.trim().toLowerCase(),
           },
         });
         if (fnErr) {
-          const errText = String(fnErr?.message ?? '').toLowerCase();
+          const { code, message: fnMsg } = await extractFunctionError(fnErr);
+          const errText = `${code ?? ''} ${fnMsg}`.toLowerCase();
           if (errText.includes('email_exists') || errText.includes('already exists') || errText.includes('already_registered')) {
             const { error: trySignErr } = await supabase.auth.signInWithPassword({
               email: trimmedEmail,
@@ -119,7 +121,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onContinueWithoutAccount, on
             });
             return;
           }
-          throw fnErr;
+          throw new Error(fnMsg || code || String(fnErr?.message ?? 'Could not create account.'));
         }
         const { error: signErr } = await supabase.auth.signInWithPassword({
           email: trimmedEmail,
@@ -127,11 +129,33 @@ export const AuthView: React.FC<AuthViewProps> = ({ onContinueWithoutAccount, on
         });
         if (signErr) throw signErr;
       } else {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: trimmedEmail,
-          password,
-        });
-        if (error) throw error;
+        const isEmail = trimmedEmail.includes('@') && !trimmedEmail.startsWith('@');
+        if (isEmail) {
+          const { error } = await supabase.auth.signInWithPassword({
+            email: trimmedEmail,
+            password,
+          });
+          if (error) throw error;
+        } else {
+          const { data, error: fnErr } = await supabase.functions.invoke('login-account', {
+            body: {
+              identifier: trimmedEmail,
+              password,
+            },
+          });
+          if (fnErr) {
+            const { code, message: fnMsg } = await extractFunctionError(fnErr);
+            throw new Error(fnMsg || code || 'Incorrect email/username or password.');
+          }
+          if (!data?.access_token || !data?.refresh_token) {
+            throw new Error('Incorrect email/username or password.');
+          }
+          const { error: sessErr } = await supabase.auth.setSession({
+            access_token: data.access_token,
+            refresh_token: data.refresh_token,
+          });
+          if (sessErr) throw sessErr;
+        }
       }
       onAuthenticated();
     } catch (err) {
@@ -144,8 +168,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ onContinueWithoutAccount, on
   async function handleEmailLink() {
     if (!supabase) return;
     const trimmedEmail = email.trim();
-    if (!trimmedEmail) {
-      setMessage({ text: 'Enter your email address above first.', isError: true });
+    if (!trimmedEmail || !trimmedEmail.includes('@') || trimmedEmail.startsWith('@')) {
+      setMessage({ text: 'Enter your email address above first to receive a sign-in link.', isError: true });
       return;
     }
     setBusy(true);
@@ -211,14 +235,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onContinueWithoutAccount, on
 
             <form onSubmit={handleSubmit} className="col" style={{ gap: 12 }}>
               <div>
-                <label className="label-txt" htmlFor="auth-email">Email</label>
+                <label className="label-txt" htmlFor="auth-email">{isSignUp ? 'Email' : 'Email or username'}</label>
                 <input
                   id="auth-email"
                   className="input"
-                  type="email"
+                  type={isSignUp ? 'email' : 'text'}
                   required
-                  autoComplete="email"
-                  placeholder="you@example.com"
+                  autoComplete={isSignUp ? 'email' : 'username'}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
@@ -278,14 +301,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onContinueWithoutAccount, on
 
             <form onSubmit={handleSubmit} className="col" style={{ gap: 11 }}>
               <div>
-                <label className="label-txt" htmlFor="auth-email">Email</label>
+                <label className="label-txt" htmlFor="auth-email">{isSignUp ? 'Email' : 'Email or username'}</label>
                 <input
                   id="auth-email"
                   className="input"
-                  type="email"
+                  type={isSignUp ? 'email' : 'text'}
                   required
-                  autoComplete="email"
-                  placeholder="you@example.com"
+                  autoComplete={isSignUp ? 'email' : 'username'}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
@@ -323,7 +345,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ onContinueWithoutAccount, on
                     required
                     minLength={isSignUp ? 6 : 1}
                     autoComplete={isSignUp ? 'new-password' : 'current-password'}
-                    placeholder={isSignUp ? 'At least 6 characters' : 'Your password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
@@ -340,13 +361,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onContinueWithoutAccount, on
 
               {isSignUp && (
                 <div>
-                  <label className="label-txt" htmlFor="auth-username">Username (optional)</label>
+                  <label className="label-txt" htmlFor="auth-username">Username</label>
                   <input
                     id="auth-username"
                     className="input font-mono"
                     type="text"
+                    required
                     autoComplete="username"
-                    placeholder="alex_music"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                   />
@@ -390,7 +411,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onContinueWithoutAccount, on
                   || !isSupabaseConfigured
                   || !email.trim()
                   || (isSignUp ? password.length < 6 : !password)
-                  || (isSignUp && usernameStatus === 'invalid')
+                  || (isSignUp && usernameStatus !== 'ok')
                 }
               >
                 {busy && <Loader2 size={15} className="spin" />}

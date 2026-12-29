@@ -1,7 +1,43 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ChevronRight, Download, Eye, EyeOff, KeyRound, Loader2, LogOut, Trash2, X } from 'lucide-react';
-import { PLATFORMS, StreamingPlatformId, UserProfile } from '../types';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  LogOut,
+  MessageSquarePlus,
+  RefreshCw,
+  Send,
+  Smartphone,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  APP_VERSION,
+  AppReleaseInfo,
+  FeedbackCategory,
+  FeedbackEntry,
+  GITHUB_RELEASES_URL,
+  PLATFORMS,
+  StreamingPlatformId,
+  UpdateCheckStatus,
+  UserProfile,
+} from '../types';
 import { mapAuthError, supabase } from '../lib/supabase';
+import {
+  checkForLatestRelease,
+  formatShortRelativeTime,
+  listMyFeedback,
+  reloadLatestWebBuild,
+  submitFeedback,
+} from '../lib/socialApi';
 
 interface SettingsViewProps {
   currentUser: UserProfile | null;
@@ -19,6 +55,14 @@ interface SettingsViewProps {
 
 const PREFERRED_CHOICES: StreamingPlatformId[] = ['spotify', 'ytmusic', 'apple_music', 'deezer'];
 const RETENTION_CHOICES = [14, 30, 90] as const;
+
+const FEEDBACK_CATEGORIES: Array<{ id: FeedbackCategory; label: string }> = [
+  { id: 'idea', label: 'Idea' },
+  { id: 'bug', label: 'Bug' },
+  { id: 'design', label: 'Design' },
+  { id: 'match', label: 'Music Match' },
+  { id: 'other', label: 'Other' },
+];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   currentUser,
@@ -47,6 +91,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showConfirmPass, setShowConfirmPass] = useState(false);
   const [passBusy, setPassBusy] = useState(false);
   const [passError, setPassError] = useState<string | null>(null);
+
+  // Feedback state
+  const [fbCategory, setFbCategory] = useState<FeedbackCategory>('idea');
+  const [fbRating, setFbRating] = useState<number | null>(5);
+  const [fbMessage, setFbMessage] = useState('');
+  const [fbBusy, setFbBusy] = useState(false);
+  const [fbSentEntry, setFbSentEntry] = useState<FeedbackEntry | null>(null);
+  const [fbError, setFbError] = useState<string | null>(null);
+  const [fbHistoryOpen, setFbHistoryOpen] = useState(false);
+  const [fbHistory, setFbHistory] = useState<FeedbackEntry[]>([]);
+  const [fbHistoryLoading, setFbHistoryLoading] = useState(false);
+  const [fbModalOpen, setFbModalOpen] = useState(false);
+
+  // App Updates state
+  const [updateStatus, setUpdateStatus] = useState<UpdateCheckStatus>('idle');
+  const [releaseInfo, setReleaseInfo] = useState<AppReleaseInfo | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [notesExpanded, setNotesExpanded] = useState(false);
+  const [shaCopied, setShaCopied] = useState(false);
 
   useEffect(() => {
     setDisplayName(currentUser?.displayName ?? '');
@@ -103,6 +166,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } finally {
       setSaving(false);
     }
+  }
+
+  async function loadFeedbackHistory() {
+    if (!currentUser) return;
+    setFbHistoryLoading(true);
+    try {
+      const list = await listMyFeedback();
+      setFbHistory(list);
+    } catch {
+      // ignore quietly
+    } finally {
+      setFbHistoryLoading(false);
+    }
+  }
+
+  async function handleSubmitFeedback() {
+    if (fbMessage.trim().length < 3 || fbBusy) return;
+    setFbBusy(true);
+    setFbError(null);
+    try {
+      const entry = await submitFeedback({
+        category: fbCategory,
+        message: fbMessage,
+        rating: fbRating,
+      });
+      setFbSentEntry(entry);
+      setFbHistory((prev) => [entry, ...prev.filter((x) => x.id !== entry.id)]);
+      setFbMessage('');
+      onNotify('Feedback sent. Thank you!');
+    } catch (err) {
+      setFbError(String((err as Error)?.message ?? err));
+    } finally {
+      setFbBusy(false);
+    }
+  }
+
+  async function handleCheckUpdates() {
+    setUpdateStatus('checking');
+    setUpdateError(null);
+    const res = await checkForLatestRelease();
+    setUpdateStatus(res.status);
+    setReleaseInfo(res.release);
+    setUpdateError(res.error ?? null);
+    if (res.status === 'update_available') {
+      setNotesExpanded(true);
+    }
+  }
+
+  async function copySha256() {
+    if (!releaseInfo?.sha256) return;
+    try {
+      await navigator.clipboard.writeText(releaseInfo.sha256);
+    } catch {
+      // ignore
+    }
+    setShaCopied(true);
+    onNotify('SHA-256 copied.');
+    window.setTimeout(() => setShaCopied(false), 1800);
   }
 
   const isRealSignedIn = Boolean(currentUser);
@@ -310,24 +431,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
 
-        {/* CAPTURE / PREFERENCES */}
-        <section className="setting-group">
-          <div className="setting-group-header">
-            <span className="setting-group-title">CAPTURE / PREFERENCES</span>
-          </div>
-          <div className="setting-card">
-            <div className="setting-row">
-              <div className="col">
-                <span className="small semibold">Web presence source</span>
-                <span className="tiny muted">
-                  Manual from the Profile tab. Use the Android app for automatic media detection.
-                </span>
-              </div>
-              <span className="badge">WEB</span>
-            </div>
-          </div>
-        </section>
-
         {/* PREFERRED SERVICE */}
         <section className="setting-group">
           <div className="setting-group-header">
@@ -350,6 +453,239 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* FEEDBACK */}
+        <section className="setting-group">
+          <div className="setting-group-header">
+            <span className="setting-group-title">FEEDBACK</span>
+          </div>
+          <div className="setting-card">
+            <button
+              type="button"
+              className="setting-row setting-row-btn"
+              onClick={() => {
+                setFbSentEntry(null);
+                setFbError(null);
+                setFbModalOpen(true);
+              }}
+            >
+              <div className="row" style={{ gap: 10 }}>
+                <MessageSquarePlus size={16} color="var(--primary)" />
+                <div className="col">
+                  <span className="small semibold">Send feedback</span>
+                  <span className="tiny muted">Report a bug, suggest an idea, or rate Unda</span>
+                </div>
+              </div>
+              <ChevronRight size={15} color="var(--text-tertiary)" />
+            </button>
+
+            {isRealSignedIn && (
+              <>
+                <button
+                  type="button"
+                  className="setting-row setting-row-btn"
+                  style={{ borderTop: '1px solid var(--hairline)' }}
+                  onClick={() => {
+                    const next = !fbHistoryOpen;
+                    setFbHistoryOpen(next);
+                    if (next && fbHistory.length === 0) {
+                      loadFeedbackHistory();
+                    }
+                  }}
+                >
+                  <div className="row" style={{ gap: 8 }}>
+                    <span className="small semibold">My sent feedback</span>
+                    {fbHistory.length > 0 && (
+                      <span className="mono-meta tertiary">{fbHistory.length}</span>
+                    )}
+                  </div>
+                  {fbHistoryOpen ? (
+                    <ChevronUp size={15} color="var(--text-tertiary)" />
+                  ) : (
+                    <ChevronDown size={15} color="var(--text-tertiary)" />
+                  )}
+                </button>
+
+                {fbHistoryOpen && (
+                  <div className="setting-row-col" style={{ paddingTop: 2, gap: 8 }}>
+                    {fbHistoryLoading ? (
+                      <div style={{ display: 'flex', justifyContent: 'center', padding: 10 }}>
+                        <Loader2 size={15} className="spin" color="var(--text-tertiary)" />
+                      </div>
+                    ) : fbHistory.length === 0 ? (
+                      <div className="tiny muted">You haven’t sent any feedback yet.</div>
+                    ) : (
+                      fbHistory.map((item) => (
+                        <div key={item.id} className="feedback-history-item">
+                          <div className="row-between" style={{ gap: 6 }}>
+                            <div className="row" style={{ gap: 6 }}>
+                              <span className="badge">{item.category}</span>
+                              <span
+                                className={`badge ${
+                                  item.status === 'resolved' || item.status === 'planned'
+                                    ? 'accent'
+                                    : item.status === 'reviewed'
+                                    ? 'warn'
+                                    : ''
+                                }`}
+                              >
+                                {item.status}
+                              </span>
+                              {item.rating !== null && (
+                                <span className="mono-meta tertiary" style={{ fontSize: 10 }}>
+                                  {item.rating}/5
+                                </span>
+                              )}
+                            </div>
+                            <span className="mono-meta tertiary" style={{ fontSize: 10 }}>
+                              {formatShortRelativeTime(item.createdAt)}
+                            </span>
+                          </div>
+                          <div className="small muted" style={{ lineHeight: 1.4 }}>
+                            {item.message}
+                          </div>
+                          {item.githubIssueUrl && (
+                            <a
+                              href={item.githubIssueUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mono-meta row"
+                              style={{ gap: 4, color: 'var(--primary)', fontSize: 10.5, textDecoration: 'none' }}
+                            >
+                              <ExternalLink size={11} />
+                              View tracked issue
+                            </a>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* APP UPDATES */}
+        <section className="setting-group">
+          <div className="setting-group-header">
+            <span className="setting-group-title">APP UPDATES</span>
+            <span className="mono-meta muted">v{APP_VERSION}</span>
+          </div>
+          <div className="setting-card">
+            <div className="setting-row-col">
+              <div className="row-between" style={{ gap: 8 }}>
+                <div className="col" style={{ gap: 2 }}>
+                  <span className="small semibold">Unda Web</span>
+                  <span className="mono-meta tertiary" style={{ fontSize: 10.5 }}>
+                    BUILD {APP_VERSION}
+                  </span>
+                </div>
+                {updateStatus === 'up_to_date' && (
+                  <span className="badge accent">
+                    <Check size={10} />
+                    UP TO DATE
+                  </span>
+                )}
+                {updateStatus === 'update_available' && (
+                  <span className="badge warn">
+                    UPDATE {releaseInfo?.tagName}
+                  </span>
+                )}
+                {updateStatus === 'no_releases' && (
+                  <span className="badge">NO RELEASES YET</span>
+                )}
+                {updateStatus === 'error' && (
+                  <span className="badge error">OFFLINE</span>
+                )}
+              </div>
+
+              {updateError && (
+                <div className="tiny" style={{ color: 'var(--error)' }}>{updateError}</div>
+              )}
+
+              <div className="row" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm flex-1"
+                  disabled={updateStatus === 'checking'}
+                  onClick={handleCheckUpdates}
+                >
+                  {updateStatus === 'checking' ? (
+                    <Loader2 size={13} className="spin" />
+                  ) : (
+                    <RefreshCw size={13} />
+                  )}
+                  Check for updates
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sage-soft btn-sm flex-1"
+                  onClick={() => reloadLatestWebBuild()}
+                >
+                  Reload Web build
+                </button>
+              </div>
+
+              {releaseInfo && (
+                <div className="release-box">
+                  <button
+                    type="button"
+                    className="row-between"
+                    style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', width: '100%' }}
+                    onClick={() => setNotesExpanded((v) => !v)}
+                  >
+                    <span className="mono-label" style={{ color: 'var(--primary)' }}>
+                      WHAT’S NEW · {releaseInfo.tagName}
+                    </span>
+                    {notesExpanded ? (
+                      <ChevronUp size={14} color="var(--text-tertiary)" />
+                    ) : (
+                      <ChevronDown size={14} color="var(--text-tertiary)" />
+                    )}
+                  </button>
+
+                  {notesExpanded && (
+                    <div className="col" style={{ gap: 8, marginTop: 8 }}>
+                      <div className="release-notes">
+                        {releaseInfo.body.trim() || 'No release notes provided.'}
+                      </div>
+
+                      {releaseInfo.sha256 && (
+                        <div className="sha-box">
+                          <span className="mono-label tertiary" style={{ fontSize: 9.5 }}>SHA-256</span>
+                          <div className="row-between" style={{ gap: 6 }}>
+                            <span className="mono-meta muted truncate" style={{ fontSize: 10 }}>
+                              {releaseInfo.sha256}
+                            </span>
+                            <button
+                              type="button"
+                              className="icon-btn sm"
+                              aria-label="Copy SHA-256 checksum"
+                              onClick={copySha256}
+                            >
+                              {shaCopied ? <Check size={12} color="var(--primary)" /> : <Copy size={12} />}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <a
+                href={releaseInfo?.apkUrl || GITHUB_RELEASES_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-outline btn-sm btn-full"
+              >
+                <Smartphone size={14} />
+                {releaseInfo?.apkUrl ? `Download Android APK (${releaseInfo.tagName})` : 'Download Android APK'}
+              </a>
             </div>
           </div>
         </section>
@@ -438,6 +774,139 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
       </main>
+
+      {/* Send Feedback Modal */}
+      {fbModalOpen && (
+        <div className="modal-backdrop" onClick={() => setFbModalOpen(false)}>
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Send feedback"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="row-between">
+              <div className="col" style={{ gap: 2 }}>
+                <span className="mono-label tertiary">IMPROVE UNDA</span>
+                <h3 className="modal-title">Send feedback</h3>
+              </div>
+              <button type="button" className="icon-btn surface" aria-label="Close" onClick={() => setFbModalOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            {fbSentEntry ? (
+              <div className="col" style={{ gap: 12, textAlign: 'center', padding: '12px 0' }}>
+                <div
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: '999px',
+                    background: 'var(--accent-muted)',
+                    color: 'var(--primary)',
+                    display: 'grid',
+                    placeItems: 'center',
+                    margin: '0 auto',
+                  }}
+                >
+                  <Check size={20} />
+                </div>
+                <div className="col" style={{ gap: 4 }}>
+                  <div className="bold" style={{ fontSize: 16 }}>Thanks for your feedback</div>
+                  <div className="small muted">
+                    Logged as <span className="font-mono">#{fbSentEntry.id}</span> ({fbSentEntry.category}).
+                  </div>
+                </div>
+                {fbSentEntry.githubIssueUrl && (
+                  <a
+                    href={fbSentEntry.githubIssueUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-secondary btn-sm"
+                    style={{ alignSelf: 'center' }}
+                  >
+                    <ExternalLink size={13} />
+                    View GitHub issue
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-primary btn-full"
+                  onClick={() => setFbModalOpen(false)}
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="col" style={{ gap: 6 }}>
+                  <span className="label-txt" style={{ marginBottom: 0 }}>Category</span>
+                  <div className="chip-row">
+                    {FEEDBACK_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        className={`chip ${fbCategory === cat.id ? 'selected' : ''}`}
+                        onClick={() => setFbCategory(cat.id)}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="col" style={{ gap: 6 }}>
+                  <span className="label-txt" style={{ marginBottom: 0 }}>Experience (optional)</span>
+                  <div className="row" style={{ gap: 6 }}>
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        className={`rating-chip ${fbRating === n ? 'selected' : ''}`}
+                        onClick={() => setFbRating(fbRating === n ? null : n)}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="label-txt" htmlFor="fb-msg">Message</label>
+                  <textarea
+                    id="fb-msg"
+                    className="input"
+                    style={{ minHeight: 96, resize: 'vertical', lineHeight: 1.45 }}
+                    maxLength={2000}
+                    placeholder="What worked well, what broke, or what should we build next?"
+                    value={fbMessage}
+                    onChange={(e) => { setFbMessage(e.target.value); setFbError(null); }}
+                  />
+                </div>
+
+                {fbError && (
+                  <div className="tiny" style={{ color: 'var(--error)' }}>{fbError}</div>
+                )}
+
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                  <button type="button" className="btn btn-ghost" onClick={() => setFbModalOpen(false)}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={fbBusy || fbMessage.trim().length < 3}
+                    onClick={handleSubmitFeedback}
+                  >
+                    {fbBusy ? <Loader2 size={14} className="spin" /> : <Send size={13} />}
+                    Submit
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {showChangePass && (
         <div className="modal-backdrop" onClick={() => setShowChangePass(false)}>

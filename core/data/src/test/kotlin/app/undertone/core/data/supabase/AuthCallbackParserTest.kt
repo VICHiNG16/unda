@@ -67,7 +67,7 @@ class AuthCallbackParserTest {
     fun mapsFriendlyErrorMessages() {
         assertTrue(
             AuthCallbackParser.friendlyErrorMessage(RuntimeException("Invalid login credentials"))
-                .contains("Incorrect email or password"),
+                .contains("Incorrect email/username or password"),
         )
         assertTrue(
             AuthCallbackParser.friendlyErrorMessage(

@@ -33,6 +33,7 @@ include(
     ":core:ui",
     ":feature:onboarding",
     ":feature:feed",
+    ":feature:chat",
     ":feature:friends",
     ":feature:profile",
     ":feature:settings",

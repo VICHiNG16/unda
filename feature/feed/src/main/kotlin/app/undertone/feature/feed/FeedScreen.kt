@@ -38,13 +38,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
@@ -92,15 +98,27 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.undertone.core.domain.repository.FeedRepository
+import app.undertone.core.domain.repository.FriendsRepository
 import app.undertone.core.domain.repository.SettingsRepository
+import app.undertone.core.domain.repository.SocialRepository
 import app.undertone.core.model.AppRemoteConfig
+import app.undertone.core.model.ChatRoomSummary
 import app.undertone.core.model.FeedDisplayStatus
 import app.undertone.core.model.FeedItem
+import app.undertone.core.model.FeedPostComment
+import app.undertone.core.model.FeedPostItem
 import app.undertone.core.model.FeedReactionSummary
+import app.undertone.core.model.StreamingPlatform
+import app.undertone.core.model.TrackSummary
 import app.undertone.core.model.UserPrivacySettings
 import app.undertone.core.player.PreviewPlayer
 import app.undertone.core.ui.FloatingPreviewMiniBar
 import app.undertone.core.ui.LiveSignalBars
+import app.undertone.core.ui.OndaArchiveTrackPickerModal
+import app.undertone.core.ui.OndaEmojiReactionBar
+import app.undertone.core.ui.OndaPillChip
+import app.undertone.core.ui.OndaTextInput
+import app.undertone.core.ui.OndaTrackCard
 import app.undertone.core.ui.TrackFeedCard
 import app.undertone.core.ui.UndertoneAccentMuted
 import app.undertone.core.ui.UndertoneBg
@@ -108,6 +126,7 @@ import app.undertone.core.ui.UndertoneCircleIconButton
 import app.undertone.core.ui.UndertoneDisplayStyle
 import app.undertone.core.ui.UndertoneError
 import app.undertone.core.ui.UndertoneErrorMuted
+import app.undertone.core.ui.UndertoneHairline
 import app.undertone.core.ui.UndertoneLabelStyle
 import app.undertone.core.ui.UndertoneModal
 import app.undertone.core.ui.UndertoneMonoStyle
@@ -122,6 +141,7 @@ import app.undertone.core.ui.UndertoneTextSecondary
 import app.undertone.core.ui.UndertoneTextTertiary
 import app.undertone.core.ui.UndertoneWarning
 import app.undertone.core.ui.UndertoneWarningMuted
+import app.undertone.core.ui.formatRelativeTimeCompact
 import coil3.compose.AsyncImage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -151,6 +171,12 @@ fun FeedScreen(
     onOpenNotificationSettings: () -> Unit = {},
     onOpenFriends: () -> Unit = {},
     isSignedIn: Boolean = true,
+    socialRepository: SocialRepository? = null,
+    friendsRepository: FriendsRepository? = null,
+    currentUserId: String? = null,
+    onShareTrackToChat: ((TrackSummary) -> Unit)? = null,
+    pendingPostTrack: TrackSummary? = null,
+    onConsumePendingPostTrack: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -171,9 +197,64 @@ fun FeedScreen(
     var reportTarget by remember { mutableStateOf<FeedItem?>(null) }
     var reportNote by remember { mutableStateOf("") }
 
+    var posts by remember { mutableStateOf<List<FeedPostItem>>(emptyList()) }
+    var groupRooms by remember { mutableStateOf<List<ChatRoomSummary>>(emptyList()) }
+    var showPostComposer by remember { mutableStateOf(false) }
+    var composerTrack by remember { mutableStateOf<TrackSummary?>(null) }
+    var composerCaption by remember { mutableStateOf("") }
+    var composerGroupId by remember { mutableStateOf<String?>(null) }
+    var isPublishingPost by remember { mutableStateOf(false) }
+    var showComposerTrackPicker by remember { mutableStateOf(false) }
+    var archiveTracks by remember { mutableStateOf<List<TrackSummary>>(emptyList()) }
+    var favoriteTracks by remember { mutableStateOf<List<TrackSummary>>(emptyList()) }
+    var isLoadingArchive by remember { mutableStateOf(false) }
+    var commentsPostTarget by remember { mutableStateOf<FeedPostItem?>(null) }
+    var deletePostTarget by remember { mutableStateOf<FeedPostItem?>(null) }
+
+    suspend fun loadArchiveForComposer() {
+        val repo = friendsRepository ?: return
+        val uid = currentUserId ?: return
+        isLoadingArchive = true
+        repo.getProfileDetail(uid)
+            .onSuccess { detail ->
+                val list = buildList {
+                    detail.nowPlaying?.track?.let { add(it) }
+                    addAll(detail.recentListens.map { it.track })
+                }
+                archiveTracks = list
+                favoriteTracks = detail.profile.favoriteTracks
+            }
+        isLoadingArchive = false
+    }
+
+    suspend fun refreshPosts() {
+        val repo = socialRepository ?: return
+        if (!isSignedIn) {
+            posts = emptyList()
+            return
+        }
+        repo.listFeedPosts(groupId = null, limit = 30)
+            .onSuccess { posts = it }
+    }
+
+    LaunchedEffect(pendingPostTrack) {
+        if (pendingPostTrack != null && isSignedIn && socialRepository != null) {
+            composerTrack = pendingPostTrack
+            composerCaption = ""
+            composerGroupId = null
+            showPostComposer = true
+            onConsumePendingPostTrack()
+            socialRepository.listChatRooms().onSuccess { rooms ->
+                groupRooms = rooms.filter { it.kind.equals("group", ignoreCase = true) }
+            }
+            loadArchiveForComposer()
+        }
+    }
+
     suspend fun refresh(full: Boolean) {
         if (!isSignedIn) {
             items = emptyList()
+            posts = emptyList()
             errorMessage = null
             isRefreshing = false
             return
@@ -190,6 +271,9 @@ fun FeedScreen(
                 errorMessage = null
             }
             .onFailure { errorMessage = it.message ?: "Failed to load feed" }
+        if (full) {
+            refreshPosts()
+        }
         isRefreshing = false
     }
 
@@ -213,9 +297,50 @@ fun FeedScreen(
     val liveItems = items.filter { it.displayStatus == FeedDisplayStatus.LISTENING_NOW }
     val pausedItems = items.filter { it.displayStatus == FeedDisplayStatus.PAUSED }
     val recentItems = items.filter { it.displayStatus == FeedDisplayStatus.RECENT }
-    val showPaused = if (filterMode == "live") emptyList() else pausedItems
-    val showRecent = if (filterMode == "live") emptyList() else recentItems
+    val showLiveSection = filterMode != "posts"
+    val showPostsSection = filterMode != "live"
+    val showPaused = if (filterMode == "all") pausedItems else emptyList()
+    val showRecent = if (filterMode == "all") recentItems else emptyList()
     val focusList = liveItems + pausedItems + recentItems
+
+    fun togglePostReactionOptimistic(target: FeedPostItem, emoji: String) {
+        val repo = socialRepository ?: return
+        val prevReactions = target.reactions
+        posts = posts.map { row ->
+            if (row.id != target.id) return@map row
+            val existing = row.reactions.firstOrNull { it.emoji == emoji }
+            val next = if (existing?.reactedByMe == true) {
+                row.reactions.mapNotNull { r ->
+                    if (r.emoji == emoji) {
+                        val c = r.count - 1
+                        if (c <= 0) null else r.copy(count = c, reactedByMe = false)
+                    } else r
+                }
+            } else {
+                val stripped = row.reactions.mapNotNull { r ->
+                    if (r.reactedByMe) {
+                        val c = r.count - 1
+                        if (c <= 0) null else r.copy(count = c, reactedByMe = false)
+                    } else r
+                }
+                if (stripped.any { it.emoji == emoji }) {
+                    stripped.map { r ->
+                        if (r.emoji == emoji) r.copy(count = r.count + 1, reactedByMe = true) else r
+                    }
+                } else {
+                    stripped + FeedReactionSummary(emoji = emoji, count = 1, reactedByMe = true)
+                }
+            }
+            row.copy(reactions = next)
+        }
+        scope.launch {
+            repo.toggleFeedPostReaction(target.id, emoji)
+                .onFailure { err ->
+                    posts = posts.map { if (it.id == target.id) it.copy(reactions = prevReactions) else it }
+                    errorMessage = err.message ?: "Could not react."
+                }
+        }
+    }
 
     val ghostUntilMs = privacy.ghostUntilEpochMs
     val isGhostActive = ghostUntilMs != null && ghostUntilMs > nowMs
@@ -508,36 +633,89 @@ fun FeedScreen(
                                 }
                             }
 
-                            if (items.isNotEmpty()) {
+                            if (items.isNotEmpty() || posts.isNotEmpty() || socialRepository != null) {
                                 item(key = "filter_bar") {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        FeedFilterPill(
-                                            label = "All",
-                                            count = items.size,
-                                            selected = filterMode == "all",
-                                            activeContainer = UndertoneSurfaceHigh,
-                                            activeContent = UndertoneTextPrimary,
-                                            activeCountColor = UndertoneTextSecondary,
-                                            onClick = { filterMode = "all" },
-                                        )
-                                        FeedFilterPill(
-                                            label = "Live",
-                                            count = liveItems.size,
-                                            selected = filterMode == "live",
-                                            activeContainer = UndertoneAccentMuted,
-                                            activeContent = UndertonePrimary,
-                                            activeCountColor = UndertonePrimary,
-                                            onClick = { filterMode = "live" },
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            FeedFilterPill(
+                                                label = "All",
+                                                count = items.size + posts.size,
+                                                selected = filterMode == "all",
+                                                activeContainer = UndertoneSurfaceHigh,
+                                                activeContent = UndertoneTextPrimary,
+                                                activeCountColor = UndertoneTextSecondary,
+                                                onClick = { filterMode = "all" },
+                                            )
+                                            FeedFilterPill(
+                                                label = "Live",
+                                                count = liveItems.size,
+                                                selected = filterMode == "live",
+                                                activeContainer = UndertoneAccentMuted,
+                                                activeContent = UndertonePrimary,
+                                                activeCountColor = UndertonePrimary,
+                                                onClick = { filterMode = "live" },
+                                            )
+                                            if (socialRepository != null) {
+                                                FeedFilterPill(
+                                                    label = "Posts",
+                                                    count = posts.size,
+                                                    selected = filterMode == "posts",
+                                                    activeContainer = UndertoneSurfaceHigh,
+                                                    activeContent = UndertoneTextPrimary,
+                                                    activeCountColor = UndertonePrimary,
+                                                    onClick = { filterMode = "posts" },
+                                                )
+                                            }
+                                        }
+                                        if (socialRepository != null) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                                    .background(UndertoneAccentMuted)
+                                                    .clickable {
+                                                        composerTrack = null
+                                                        composerCaption = ""
+                                                        composerGroupId = null
+                                                        showPostComposer = true
+                                                        scope.launch {
+                                                            socialRepository.listChatRooms().onSuccess { rooms ->
+                                                                groupRooms = rooms.filter { it.kind.equals("group", ignoreCase = true) }
+                                                            }
+                                                            loadArchiveForComposer()
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Add,
+                                                    contentDescription = null,
+                                                    tint = UndertonePrimary,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                                Text(
+                                                    text = "Share",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        color = UndertonePrimary,
+                                                        fontWeight = FontWeight.Medium,
+                                                    ),
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
 
-                            if (liveItems.isNotEmpty()) {
+                            if (showLiveSection && liveItems.isNotEmpty()) {
                                 item(key = "header_live") {
                                     FeedSectionHeader(
                                         title = "LIVE NOW",
@@ -567,6 +745,61 @@ fun FeedScreen(
                             } else if (filterMode == "live" && items.isNotEmpty()) {
                                 item(key = "empty_live") {
                                     EmptyLiveCard(onShowAll = { filterMode = "all" })
+                                }
+                            }
+
+                            if (showPostsSection && posts.isNotEmpty()) {
+                                item(key = "header_posts") {
+                                    FeedSectionHeader(
+                                        title = "POSTS",
+                                        count = posts.size,
+                                        accentColor = UndertonePrimary,
+                                        modifier = Modifier.padding(top = 6.dp),
+                                    )
+                                }
+                                items(posts, key = { "post_${it.id}" }) { post ->
+                                    val postTrackKey = post.track?.let { "post_${post.id}_${it.title}_${it.artist}" }
+                                    val isCurrent = postTrackKey != null && previewState.activeTrackKey == postTrackKey
+                                    FeedPostCard(
+                                        post = post,
+                                        isOwnPost = currentUserId != null && post.authorId == currentUserId,
+                                        isPlayingPreview = isCurrent && previewState.isPlaying,
+                                        isLoadingPreview = isCurrent && previewState.isLoading,
+                                        previewProgress = if (isCurrent) previewState.progress else 0f,
+                                        previewProviderLabel = if (isCurrent) previewState.providerLabel else null,
+                                        preferredPlatform = privacy.preferredPlatform,
+                                        onTogglePreview = {
+                                            val t = post.track
+                                            if (t != null && postTrackKey != null) {
+                                                previewPlayer.toggle(postTrackKey, t.toTrackRef())
+                                            }
+                                        },
+                                        onAuthorClick = { onOpenProfile(post.authorId) },
+                                        onToggleReaction = { emoji -> togglePostReactionOptimistic(post, emoji) },
+                                        onOpenComments = { commentsPostTarget = post },
+                                        onShareToChat = post.track?.let { t ->
+                                            onShareTrackToChat?.let { cb -> { cb(t) } }
+                                        },
+                                        onDelete = { deletePostTarget = post },
+                                        nowMs = nowMs,
+                                    )
+                                }
+                            } else if (filterMode == "posts" && posts.isEmpty()) {
+                                item(key = "empty_posts") {
+                                    EmptyPostsCard(
+                                        onShareTrack = {
+                                            composerTrack = null
+                                            composerCaption = ""
+                                            composerGroupId = null
+                                            showPostComposer = true
+                                            scope.launch {
+                                                socialRepository?.listChatRooms()?.onSuccess { rooms ->
+                                                    groupRooms = rooms.filter { it.kind.equals("group", ignoreCase = true) }
+                                                }
+                                                loadArchiveForComposer()
+                                            }
+                                        },
+                                    )
                                 }
                             }
 
@@ -626,7 +859,7 @@ fun FeedScreen(
                                 }
                             }
 
-                            if (items.isEmpty() && errorMessage == null) {
+                            if (filterMode != "posts" && items.isEmpty() && posts.isEmpty() && errorMessage == null) {
                                 item(key = "empty_feed") {
                                     EmptyFeedCard(onOpenFriends = onOpenFriends)
                                 }
@@ -735,6 +968,595 @@ fun FeedScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (showPostComposer && socialRepository != null) {
+        UndertoneModal(
+            onDismissRequest = { if (!isPublishingPost) showPostComposer = false },
+            eyebrow = "SHARE TRACK",
+            title = "New post",
+            confirmLabel = if (isPublishingPost) "Posting..." else "Publish",
+            dismissLabel = "Cancel",
+            confirmEnabled = !isPublishingPost && (composerTrack != null || composerCaption.isNotBlank()),
+            onConfirm = {
+                scope.launch {
+                    isPublishingPost = true
+                    socialRepository.createFeedPost(
+                        caption = composerCaption.trim(),
+                        track = composerTrack,
+                        groupId = composerGroupId,
+                    ).onSuccess { created ->
+                        posts = listOf(created) + posts
+                        showPostComposer = false
+                        composerTrack = null
+                        composerCaption = ""
+                        composerGroupId = null
+                        infoMessage = "Posted to your circle."
+                    }.onFailure { err ->
+                        errorMessage = err.message ?: "Could not publish post."
+                    }
+                    isPublishingPost = false
+                }
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val selectedTrack = composerTrack
+                if (selectedTrack != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(UndertoneRadius.Control))
+                            .background(UndertoneAccentMuted)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = UndertonePrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = selectedTrack.title,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = UndertoneTextPrimary,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = selectedTrack.artist,
+                                style = UndertoneMonoStyle.copy(
+                                    fontSize = 10.sp,
+                                    color = UndertonePrimary,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Remove track",
+                            tint = UndertoneTextSecondary,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { composerTrack = null },
+                        )
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(UndertoneRadius.Control))
+                            .background(UndertoneBg)
+                            .clickable {
+                                showComposerTrackPicker = true
+                                scope.launch { loadArchiveForComposer() }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LibraryMusic,
+                            contentDescription = null,
+                            tint = UndertonePrimary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = "Pick a track from Archive",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = UndertoneTextPrimary,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        )
+                    }
+                }
+
+                OndaTextInput(
+                    label = "Caption",
+                    value = composerCaption,
+                    onValueChange = { composerCaption = it },
+                    placeholder = "Why does this track hit right now?",
+                    singleLine = false,
+                    minHeight = 76.dp,
+                    maxLength = 500,
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "AUDIENCE",
+                        style = UndertoneLabelStyle.copy(
+                            fontSize = 9.sp,
+                            color = UndertoneTextTertiary,
+                        ),
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item(key = "aud_all") {
+                            OndaPillChip(
+                                label = "All Friends",
+                                selected = composerGroupId == null,
+                                onClick = { composerGroupId = null },
+                            )
+                        }
+                        items(groupRooms, key = { "aud_${it.roomId}" }) { group ->
+                            OndaPillChip(
+                                label = group.title,
+                                selected = composerGroupId == group.roomId,
+                                onClick = { composerGroupId = group.roomId },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showComposerTrackPicker) {
+        OndaArchiveTrackPickerModal(
+            title = "Pick a track",
+            eyebrow = "ARCHIVE & FAVORITES",
+            recentTracks = archiveTracks,
+            favoriteTracks = favoriteTracks,
+            isLoading = isLoadingArchive,
+            allowCustomEntry = true,
+            onSelectTrack = { track ->
+                composerTrack = track
+                showComposerTrackPicker = false
+            },
+            onDismiss = { showComposerTrackPicker = false },
+        )
+    }
+
+    commentsPostTarget?.let { target ->
+        if (socialRepository != null) {
+            PostCommentsModal(
+                post = target,
+                socialRepository = socialRepository,
+                onOpenProfile = {
+                    commentsPostTarget = null
+                    onOpenProfile(it)
+                },
+                onCommentAdded = { added ->
+                    posts = posts.map { row ->
+                        if (row.id == target.id) {
+                            row.copy(
+                                commentCount = row.commentCount + 1,
+                                recentComments = (row.recentComments + added).takeLast(3),
+                            )
+                        } else row
+                    }
+                },
+                onDismiss = { commentsPostTarget = null },
+            )
+        }
+    }
+
+    deletePostTarget?.let { target ->
+        UndertoneModal(
+            onDismissRequest = { deletePostTarget = null },
+            eyebrow = "POST",
+            title = "Delete this post?",
+            confirmLabel = "Delete",
+            dismissLabel = "Cancel",
+            isDestructive = true,
+            onConfirm = {
+                deletePostTarget = null
+                scope.launch {
+                    socialRepository?.deleteFeedPost(target.id)
+                        ?.onSuccess {
+                            posts = posts.filterNot { it.id == target.id }
+                            infoMessage = "Post deleted."
+                        }
+                        ?.onFailure { err ->
+                            errorMessage = err.message ?: "Could not delete post."
+                        }
+                }
+            },
+        ) {
+            Text(
+                text = "This post will be removed from your friends' feeds.",
+                style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FeedPostCard(
+    post: FeedPostItem,
+    isOwnPost: Boolean,
+    isPlayingPreview: Boolean,
+    isLoadingPreview: Boolean,
+    previewProgress: Float,
+    previewProviderLabel: String?,
+    preferredPlatform: StreamingPlatform,
+    onTogglePreview: () -> Unit,
+    onAuthorClick: () -> Unit,
+    onToggleReaction: (String) -> Unit,
+    onOpenComments: () -> Unit,
+    onShareToChat: (() -> Unit)?,
+    onDelete: () -> Unit,
+    nowMs: Long,
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(UndertoneSurface)
+            .padding(UndertoneSpacing.CardPadding),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onAuthorClick),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(UndertoneSurfaceHigh),
+                ) {
+                    Text(
+                        text = (post.authorDisplayName ?: post.authorUsername).take(1).uppercase(),
+                        style = UndertoneLabelStyle.copy(
+                            color = UndertoneTextPrimary,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = post.authorDisplayName ?: post.authorUsername,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                color = UndertoneTextPrimary,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (!post.groupName.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(UndertoneAccentMuted)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = post.groupName!!.uppercase(),
+                                    style = UndertoneLabelStyle.copy(
+                                        fontSize = 8.sp,
+                                        lineHeight = 10.sp,
+                                        color = UndertonePrimary,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "@${post.authorUsername} \u00B7 ${formatRelativeTimeCompact(post.createdAtEpochMs, nowMs)}",
+                        style = UndertoneMonoStyle.copy(
+                            fontSize = 10.sp,
+                            color = UndertoneTextTertiary,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (onShareToChat != null) {
+                    UndertoneCircleIconButton(
+                        onClick = onShareToChat,
+                        icon = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "Share to chat",
+                        size = 28.dp,
+                        containerColor = Color.Transparent,
+                        tint = UndertoneTextTertiary,
+                    )
+                }
+                if (isOwnPost) {
+                    UndertoneCircleIconButton(
+                        onClick = onDelete,
+                        icon = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Delete post",
+                        size = 28.dp,
+                        containerColor = Color.Transparent,
+                        tint = UndertoneTextTertiary,
+                    )
+                }
+            }
+        }
+
+        if (post.caption.isNotBlank()) {
+            Text(
+                text = post.caption,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    color = UndertoneTextPrimary,
+                ),
+            )
+        }
+
+        post.track?.let { track ->
+            OndaTrackCard(
+                track = track,
+                isPlayingPreview = isPlayingPreview,
+                isLoadingPreview = isLoadingPreview,
+                previewProgress = previewProgress,
+                previewProviderLabel = previewProviderLabel,
+                preferredPlatform = preferredPlatform,
+                onTogglePreview = onTogglePreview,
+                containerColor = UndertoneSurfaceHigh,
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            OndaEmojiReactionBar(
+                reactions = post.reactions,
+                onToggleEmoji = onToggleReaction,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                    .background(UndertoneSurfaceHigh.copy(alpha = 0.72f))
+                    .clickable(onClick = onOpenComments)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChatBubbleOutline,
+                    contentDescription = "Comments",
+                    tint = UndertoneTextSecondary,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = post.commentCount.toString(),
+                    style = UndertoneMonoStyle.copy(
+                        fontSize = 10.sp,
+                        color = UndertoneTextSecondary,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostCommentsModal(
+    post: FeedPostItem,
+    socialRepository: SocialRepository,
+    onOpenProfile: (String) -> Unit,
+    onCommentAdded: (FeedPostComment) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var comments by remember { mutableStateOf(post.recentComments) }
+    var isLoading by remember { mutableStateOf(true) }
+    var draft by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(post.id) {
+        isLoading = true
+        socialRepository.getFeedPostComments(post.id)
+            .onSuccess {
+                comments = it
+                errorMsg = null
+            }
+            .onFailure {
+                errorMsg = it.message ?: "Could not load comments."
+            }
+        isLoading = false
+    }
+
+    UndertoneModal(
+        onDismissRequest = onDismiss,
+        eyebrow = "COMMENTS",
+        title = post.track?.title ?: (post.authorDisplayName ?: post.authorUsername),
+        dismissLabel = "Close",
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (isLoading && comments.isEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(vertical = 10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = UndertonePrimary,
+                        trackColor = UndertoneHairline,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = "Loading comments...",
+                        style = UndertoneMonoStyle.copy(color = UndertoneTextSecondary),
+                    )
+                }
+            } else if (comments.isEmpty()) {
+                Text(
+                    text = "No comments yet. Say what you think of this track.",
+                    style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                    modifier = Modifier.padding(vertical = 6.dp),
+                )
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp),
+                ) {
+                    items(comments, key = { "cmt_${it.id}" }) { comment ->
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(UndertoneRadius.Control))
+                                .background(UndertoneBg)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = comment.authorDisplayName ?: comment.authorUsername,
+                                    style = UndertoneLabelStyle.copy(
+                                        fontSize = 10.sp,
+                                        color = UndertonePrimary,
+                                    ),
+                                    modifier = Modifier.clickable { onOpenProfile(comment.authorId) },
+                                )
+                                Text(
+                                    text = formatRelativeTimeCompact(comment.createdAtEpochMs),
+                                    style = UndertoneMonoStyle.copy(
+                                        fontSize = 9.sp,
+                                        color = UndertoneTextTertiary,
+                                    ),
+                                )
+                            }
+                            Text(
+                                text = comment.body,
+                                style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextPrimary),
+                            )
+                        }
+                    }
+                }
+            }
+
+            errorMsg?.let {
+                Text(
+                    text = it,
+                    style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneError),
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    OndaTextInput(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        placeholder = "Reply...",
+                        maxLength = 400,
+                    )
+                }
+                val canPost = !isSubmitting && draft.isNotBlank()
+                UndertoneCircleIconButton(
+                    onClick = {
+                        if (!canPost) return@UndertoneCircleIconButton
+                        scope.launch {
+                            isSubmitting = true
+                            socialRepository.addFeedPostComment(post.id, draft.trim())
+                                .onSuccess { added ->
+                                    comments = comments + added
+                                    draft = ""
+                                    errorMsg = null
+                                    onCommentAdded(added)
+                                }
+                                .onFailure { errorMsg = it.message ?: "Could not post reply." }
+                            isSubmitting = false
+                        }
+                    },
+                    icon = Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = "Send comment",
+                    size = 40.dp,
+                    containerColor = if (canPost) UndertonePrimary else UndertoneSurfaceHigh,
+                    tint = if (canPost) UndertoneOnPrimary else UndertoneTextTertiary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyPostsCard(onShareTrack: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(UndertoneRadius.Card))
+            .background(UndertoneSurface)
+            .padding(UndertoneSpacing.Md),
+    ) {
+        Text(
+            text = "No shared posts yet",
+            style = MaterialTheme.typography.titleSmall.copy(color = UndertoneTextPrimary),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Share a track from your listening archive with all friends or a named group.",
+            style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+        )
+        Spacer(Modifier.height(12.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                .background(UndertonePrimary)
+                .clickable(onClick = onShareTrack)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Text(
+                text = "Share track",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = UndertoneOnPrimary,
+                    fontWeight = FontWeight.Medium,
+                ),
+            )
         }
     }
 }

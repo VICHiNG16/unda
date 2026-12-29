@@ -39,7 +39,7 @@ interface RegisterBody {
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const USERNAME_REGEX = /^[a-zA-Z0-9_.]{3,24}$/;
+const USERNAME_REGEX = /^[a-z0-9_.]{3,24}$/;
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -52,7 +52,7 @@ Deno.serve(async (req: Request) => {
     const body = (await req.json().catch(() => ({}))) as RegisterBody;
     const normalizedEmail = (body.email ?? "").trim().toLowerCase();
     const password = body.password ?? "";
-    const trimmedUsername = (body.username ?? "").trim();
+    const trimmedUsername = (body.username ?? "").trim().toLowerCase();
     const trimmedDisplayName = (body.display_name ?? "").trim().slice(0, 50);
 
     if (!EMAIL_REGEX.test(normalizedEmail) || normalizedEmail.length > 254) {
@@ -69,11 +69,11 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    if (trimmedUsername.length > 0 && !USERNAME_REGEX.test(trimmedUsername)) {
+    if (!trimmedUsername || !USERNAME_REGEX.test(trimmedUsername)) {
       return jsonResponse(
         {
           error: "invalid_username",
-          message: "Username can only contain letters, numbers, dots, or underscores (3-24 characters).",
+          message: "Username is required (3-24 characters: letters, numbers, dots, or underscores).",
         },
         400,
       );

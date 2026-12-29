@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Loader2,
+  MessageCircle,
   Pause,
   QrCode,
   Search,
@@ -24,6 +25,7 @@ interface FriendsViewProps {
   onCreateInviteLink: () => Promise<string>;
   onRedeemInviteCode: (code: string) => Promise<void>;
   onOpenProfile: (userId: string) => void;
+  onMessageFriend: (userId: string) => void;
   onOpenAuth: () => void;
   onNotify: (text: string, isError?: boolean) => void;
 }
@@ -39,6 +41,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   onCreateInviteLink,
   onRedeemInviteCode,
   onOpenProfile,
+  onMessageFriend,
   onOpenAuth,
   onNotify,
 }) => {
@@ -382,6 +385,18 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                       <div className="tiny tertiary">No recent activity</div>
                     )}
                   </div>
+                  <button
+                    type="button"
+                    className="icon-btn sm surface"
+                    aria-label={`Message ${f.displayName || f.username}`}
+                    title="Message"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMessageFriend(f.userId);
+                    }}
+                  >
+                    <MessageCircle size={15} />
+                  </button>
                 </div>
               </div>
             );

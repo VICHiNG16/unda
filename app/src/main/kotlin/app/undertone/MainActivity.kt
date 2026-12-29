@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Person
@@ -99,7 +100,9 @@ import app.undertone.core.domain.repository.FeedRepository
 import app.undertone.core.domain.repository.FriendsRepository
 import app.undertone.core.domain.repository.OutboxRepository
 import app.undertone.core.domain.repository.SettingsRepository
+import app.undertone.core.domain.repository.SocialRepository
 import app.undertone.core.model.DetectionLabSnapshot
+import app.undertone.core.model.TrackSummary
 import app.undertone.core.player.PreviewPlayer
 import app.undertone.core.ui.UndertoneAccentMuted
 import app.undertone.core.ui.UndertoneBg
@@ -116,6 +119,7 @@ import app.undertone.core.ui.UndertoneTextPrimary
 import app.undertone.core.ui.UndertoneTextSecondary
 import app.undertone.core.ui.UndertoneTextTertiary
 import app.undertone.core.ui.UndertoneTheme
+import app.undertone.feature.chat.ChatScreen
 import app.undertone.feature.detectionlab.DetectionLabScreen
 import app.undertone.feature.feed.FeedScreen
 import app.undertone.feature.friends.FriendsScreen
@@ -136,6 +140,7 @@ class MainActivity : ComponentActivity() {
     private val friendsRepository: FriendsRepository by inject()
     private val outboxRepository: OutboxRepository by inject()
     private val settingsRepository: SettingsRepository by inject()
+    private val socialRepository: SocialRepository by inject()
     private val coordinator: DetectionCoordinator by inject()
     private val previewPlayer: PreviewPlayer by inject()
     private val supabaseHolder: SupabaseClientHolder by inject()
@@ -176,7 +181,7 @@ class MainActivity : ComponentActivity() {
                 val externalAuthError by pendingAuthError.collectAsState()
                 val recoveryModalVisible by showPasswordRecoveryModal.collectAsState()
 
-                var selectedTabIndex by rememberSaveable { mutableIntStateOf(if (onboardingDone == true && currentUser == null) 2 else 0) }
+                var selectedTabIndex by rememberSaveable { mutableIntStateOf(if (onboardingDone == true && currentUser == null) 3 else 0) }
                 var visitedTabs by remember { mutableStateOf(setOf(selectedTabIndex)) }
                 var userSwitchedTab by rememberSaveable { mutableStateOf(false) }
 
@@ -184,6 +189,11 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf(PermissionHelper.hasNotificationListenerAccess(context))
                 }
                 var incomingRequestCount by remember { mutableIntStateOf(0) }
+                var unreadChatCount by remember { mutableIntStateOf(0) }
+                var isChatConversationOpen by remember { mutableStateOf(false) }
+                var pendingChatRoomId by remember { mutableStateOf<String?>(null) }
+                var pendingSharedTrack by remember { mutableStateOf<TrackSummary?>(null) }
+                var pendingPostTrack by remember { mutableStateOf<TrackSummary?>(null) }
 
                 DisposableEffect(lifecycleOwner, context) {
                     val observer = LifecycleEventObserver { _, event ->
@@ -198,10 +208,15 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(currentUser?.id) {
                     if (currentUser != null) {
                         outboxRepository.flushNow()
-                        if (!userSwitchedTab && onboardingDone == true && selectedTabIndex == 2 && currentRoute == "main") {
+                        if (!userSwitchedTab && onboardingDone == true && selectedTabIndex == 3 && currentRoute == "main") {
                             selectedTabIndex = 0
                             visitedTabs = visitedTabs + 0
                         }
+                        socialRepository.listChatRooms().onSuccess { rooms ->
+                            unreadChatCount = rooms.sumOf { it.unreadCount }
+                        }
+                    } else {
+                        unreadChatCount = 0
                     }
                     friendsRepository.listRequests().onSuccess { list ->
                         incomingRequestCount = list.count { it.incoming }
@@ -252,16 +267,36 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val openDmWith: (String) -> Unit = { friendId ->
+                    scope.launch {
+                        socialRepository.openOrCreateDm(friendId).onSuccess { roomId ->
+                            pendingChatRoomId = roomId
+                            navigateToMain(1)
+                        }
+                    }
+                }
+
+                val shareTrackToChat: (TrackSummary) -> Unit = { track ->
+                    pendingSharedTrack = track
+                    navigateToMain(1)
+                }
+
+                val postTrackToFeed: (TrackSummary) -> Unit = { track ->
+                    pendingPostTrack = track
+                    navigateToMain(0)
+                }
+
                 val tabs = remember {
                     listOf(
                         BottomTab("feed", "Feed", Icons.Rounded.GraphicEq),
+                        BottomTab("chat", "Chat", Icons.Rounded.ChatBubbleOutline),
                         BottomTab("friends", "Friends", Icons.Rounded.Group),
                         BottomTab("profile_me", "Profile", Icons.Rounded.Person),
                         BottomTab("settings", "Settings", Icons.Rounded.Settings),
                     )
                 }
 
-                val showBottomBar = currentRoute == "main" ||
+                val showBottomBar = (currentRoute == "main" && !(selectedTabIndex == 1 && isChatConversationOpen)) ||
                     currentRoute?.startsWith("profile/") == true
 
                 val viewedProfileUserId = if (currentRoute?.startsWith("profile/") == true) {
@@ -271,7 +306,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val activeTabIndex = when {
                     currentRoute == "main" -> selectedTabIndex
-                    viewedProfileUserId != null && viewedProfileUserId == currentUser?.id -> 2
+                    viewedProfileUserId != null && viewedProfileUserId == currentUser?.id -> 3
                     else -> null
                 }
 
@@ -313,7 +348,7 @@ class MainActivity : ComponentActivity() {
                                     authRepository = authRepository,
                                     settingsRepository = settingsRepository,
                                     onComplete = { navigateToMain(0) },
-                                    onContinueWithoutAccount = { navigateToMain(2) },
+                                    onContinueWithoutAccount = { navigateToMain(3) },
                                     onOpenDetectionLab = { navController.navigate("lab") },
                                     externalAuthError = externalAuthError,
                                     onConsumeExternalAuthError = { pendingAuthError.value = null },
@@ -330,7 +365,7 @@ class MainActivity : ComponentActivity() {
                                     authRepository = authRepository,
                                     settingsRepository = settingsRepository,
                                     onComplete = { navigateToMain(0) },
-                                    onContinueWithoutAccount = { navigateToMain(2) },
+                                    onContinueWithoutAccount = { navigateToMain(3) },
                                     onOpenDetectionLab = { navController.navigate("lab") },
                                     startAtAuth = true,
                                     onBack = safeBack,
@@ -393,18 +428,41 @@ class MainActivity : ComponentActivity() {
                                                     onOpenNotificationSettings = {
                                                         PermissionHelper.openNotificationListenerSettings(context)
                                                     },
-                                                    onOpenFriends = { navigateToMain(1) },
+                                                    onOpenFriends = { navigateToMain(2) },
                                                     isSignedIn = currentUser != null,
+                                                    socialRepository = socialRepository,
+                                                    friendsRepository = friendsRepository,
+                                                    currentUserId = currentUser?.id,
+                                                    onShareTrackToChat = shareTrackToChat,
+                                                    pendingPostTrack = pendingPostTrack,
+                                                    onConsumePendingPostTrack = { pendingPostTrack = null },
                                                 )
-                                                1 -> FriendsScreen(
+                                                1 -> ChatScreen(
+                                                    socialRepository = socialRepository,
+                                                    friendsRepository = friendsRepository,
+                                                    settingsRepository = settingsRepository,
+                                                    previewPlayer = previewPlayer,
+                                                    currentUserId = currentUser?.id,
+                                                    isSignedIn = currentUser != null,
+                                                    initialRoomId = pendingChatRoomId,
+                                                    onRoomOpened = { pendingChatRoomId = null },
+                                                    pendingSharedTrack = pendingSharedTrack,
+                                                    onConsumePendingSharedTrack = { pendingSharedTrack = null },
+                                                    onUnreadCountChanged = { unreadChatCount = it },
+                                                    onConversationOpenChange = { isChatConversationOpen = it },
+                                                    onOpenProfile = { userId -> navController.navigate("profile/$userId") },
+                                                    onOpenAuth = { navController.navigate("auth") },
+                                                )
+                                                2 -> FriendsScreen(
                                                     friendsRepository = friendsRepository,
                                                     onOpenProfile = { userId -> navController.navigate("profile/$userId") },
                                                     currentUserId = currentUser?.id,
                                                     onRequestsCountChanged = { incomingRequestCount = it },
                                                     feedRepository = feedRepository,
                                                     onOpenAuth = { navController.navigate("auth") },
+                                                    onMessageFriend = openDmWith,
                                                 )
-                                                2 -> ProfileScreen(
+                                                3 -> ProfileScreen(
                                                     userId = myUserId,
                                                     friendsRepository = friendsRepository,
                                                     previewPlayer = previewPlayer,
@@ -422,12 +480,17 @@ class MainActivity : ComponentActivity() {
                                                     currentUserId = myUserId,
                                                     isSignedIn = currentUser != null,
                                                     onOpenAuth = { navController.navigate("auth") },
+                                                    socialRepository = socialRepository,
+                                                    onShareTrackToChat = shareTrackToChat,
+                                                    onPostTrackToFeed = postTrackToFeed,
                                                 )
-                                                3 -> SettingsScreen(
+                                                4 -> SettingsScreen(
                                                     settingsRepository = settingsRepository,
                                                     authRepository = authRepository,
                                                     onOpenDetectionLab = { navController.navigate("lab") },
                                                     onOpenAuth = { navController.navigate("auth") },
+                                                    socialRepository = socialRepository,
+                                                    currentVersionName = BuildConfig.VERSION_NAME,
                                                 )
                                             }
                                         }
@@ -467,6 +530,10 @@ class MainActivity : ComponentActivity() {
                                 currentUserId = currentUser?.id ?: "local-me",
                                 isSignedIn = currentUser != null,
                                 onOpenAuth = { navController.navigate("auth") },
+                                socialRepository = socialRepository,
+                                onMessageUser = if (!isMe) openDmWith else null,
+                                onShareTrackToChat = shareTrackToChat,
+                                onPostTrackToFeed = postTrackToFeed,
                             )
                         }
                         composable("lab") {
@@ -488,6 +555,7 @@ class MainActivity : ComponentActivity() {
                             tabs = tabs,
                             activeIndex = activeTabIndex,
                             incomingRequestCount = incomingRequestCount,
+                            unreadChatCount = unreadChatCount,
                             onSelectTab = { index -> navigateToMain(index) },
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )
@@ -630,6 +698,7 @@ private fun UndertoneFloatingPillDock(
     tabs: List<BottomTab>,
     activeIndex: Int?,
     incomingRequestCount: Int,
+    unreadChatCount: Int = 0,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -655,7 +724,7 @@ private fun UndertoneFloatingPillDock(
                 ),
             )
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Surface(
             tonalElevation = 0.dp,
@@ -733,7 +802,12 @@ private fun UndertoneFloatingPillDock(
                                         tint = iconTint,
                                         modifier = Modifier.size(19.dp),
                                     )
-                                    if (tab.route == "friends" && incomingRequestCount > 0) {
+                                    val badgeCount = when (tab.route) {
+                                        "friends" -> incomingRequestCount
+                                        "chat" -> unreadChatCount
+                                        else -> 0
+                                    }
+                                    if (badgeCount > 0) {
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
@@ -744,7 +818,7 @@ private fun UndertoneFloatingPillDock(
                                                 .padding(horizontal = 4.dp, vertical = 1.dp),
                                         ) {
                                             Text(
-                                                text = if (incomingRequestCount > 9) "9+" else incomingRequestCount.toString(),
+                                                text = if (badgeCount > 9) "9+" else badgeCount.toString(),
                                                 style = UndertoneMonoStyle.copy(
                                                     color = UndertoneOnPrimary,
                                                     fontSize = 8.sp,

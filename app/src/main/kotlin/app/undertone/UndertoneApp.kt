@@ -10,6 +10,7 @@ import app.undertone.core.data.repository.FeedRepositoryImpl
 import app.undertone.core.data.repository.FriendsRepositoryImpl
 import app.undertone.core.data.repository.OutboxRepositoryImpl
 import app.undertone.core.data.repository.SettingsRepositoryImpl
+import app.undertone.core.data.repository.SocialRepositoryImpl
 import app.undertone.core.data.supabase.SupabaseClientHolder
 import app.undertone.core.data.supabase.SupabaseProvider
 import app.undertone.core.detection.DetectionCoordinator
@@ -18,6 +19,7 @@ import app.undertone.core.domain.repository.FeedRepository
 import app.undertone.core.domain.repository.FriendsRepository
 import app.undertone.core.domain.repository.OutboxRepository
 import app.undertone.core.domain.repository.SettingsRepository
+import app.undertone.core.domain.repository.SocialRepository
 import app.undertone.core.player.PreviewPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +74,7 @@ val appModule = module {
         )
     }
     single<SettingsRepository> { SettingsRepositoryImpl(get(), get(), get<SupabaseClientHolder>().client) }
+    single<SocialRepository> { SocialRepositoryImpl(get<SupabaseClientHolder>().client, get(), get()) }
 
     single { DetectionCoordinator(outboxRepository = get(), ownPackageName = androidContext().packageName) }
     single { PreviewPlayer(androidContext()) }

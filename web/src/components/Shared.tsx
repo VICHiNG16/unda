@@ -8,6 +8,8 @@ import {
   Music,
   Pause,
   Play,
+  Send,
+  Share2,
   Square,
 } from 'lucide-react';
 import {
@@ -226,6 +228,8 @@ export const TrackFeedCard: React.FC<{
   onUserClick?: () => void;
   onToggleVibe?: (emoji: VibeEmoji) => void;
   onReportWrongMatch?: () => void;
+  onSendToChat?: () => void;
+  onPostToFeed?: () => void;
 }> = ({
   item,
   previewKey,
@@ -237,6 +241,8 @@ export const TrackFeedCard: React.FC<{
   onUserClick,
   onToggleVibe,
   onReportWrongMatch,
+  onSendToChat,
+  onPostToFeed,
 }) => {
   const isLive = item.displayStatus === 'LISTENING_NOW';
   const isPaused = item.displayStatus === 'PAUSED';
@@ -344,6 +350,32 @@ export const TrackFeedCard: React.FC<{
               <span className="resonate-count">{totalReactions}</span>
             </span>
           ) : null}
+
+          {onPostToFeed && (
+            <button
+              type="button"
+              className="icon-btn sm"
+              style={{ color: 'var(--text-tertiary)' }}
+              title="Post to feed"
+              aria-label="Post to feed"
+              onClick={onPostToFeed}
+            >
+              <Share2 size={14} />
+            </button>
+          )}
+
+          {onSendToChat && (
+            <button
+              type="button"
+              className="icon-btn sm"
+              style={{ color: 'var(--text-tertiary)' }}
+              title="Send to chat"
+              aria-label="Send to chat"
+              onClick={onSendToChat}
+            >
+              <Send size={14} />
+            </button>
+          )}
 
           <a
             href={buildOpenUrl(preferredPlatform, item.track)}

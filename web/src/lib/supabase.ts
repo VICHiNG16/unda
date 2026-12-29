@@ -62,6 +62,37 @@ export async function isGoogleProviderEnabled(): Promise<boolean> {
   }
 }
 
+export async function extractFunctionError(
+  err: unknown,
+): Promise<{ code?: string; message: string }> {
+  const fallback = String((err as { message?: string })?.message ?? err ?? '');
+  const ctx = (err as { context?: unknown })?.context;
+  if (ctx instanceof Response) {
+    try {
+      const text = await ctx.clone().text();
+      if (text) {
+        try {
+          const parsed = JSON.parse(text) as { error?: unknown; message?: unknown; msg?: unknown };
+          const code = typeof parsed.error === 'string' && parsed.error.trim()
+            ? parsed.error.trim()
+            : undefined;
+          const message = typeof parsed.message === 'string' && parsed.message.trim()
+            ? parsed.message.trim()
+            : typeof parsed.msg === 'string' && parsed.msg.trim()
+              ? parsed.msg.trim()
+              : code ?? text;
+          return { code, message };
+        } catch {
+          return { message: text };
+        }
+      }
+    } catch {
+      // Fall through to fallback
+    }
+  }
+  return { message: fallback };
+}
+
 export function mapAuthError(raw: unknown): string {
   const msg = String((raw as { message?: string })?.message ?? raw ?? '');
   const low = msg.toLowerCase();
@@ -81,7 +112,7 @@ export function mapAuthError(raw: unknown): string {
     return 'Invalid username (3-24 characters: letters, numbers, _ or .).';
   }
   if (low.includes('invalid login credentials') || low.includes('invalid_credentials')) {
-    return 'Incorrect email or password.';
+    return 'Incorrect email/username or password.';
   }
   if (low.includes('rate_limit') || low.includes('too many')) {
     return 'Too many email requests. Wait a minute and try again.';

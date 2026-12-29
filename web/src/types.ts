@@ -1,3 +1,7 @@
+export const APP_VERSION = '0.8.0';
+export const GITHUB_REPO = 'VICHiNG16/unda';
+export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
+
 export type StreamingPlatformId =
   | 'spotify'
   | 'ytmusic'
@@ -41,6 +45,23 @@ export interface TrackSummary {
   itunesTrackUrl?: string | null;
 }
 
+export interface TrackJson {
+  track_id: string | null;
+  title: string;
+  artist: string;
+  album?: string | null;
+  cover_url?: string | null;
+  duration_ms?: number | null;
+  deezer_id?: number | null;
+  itunes_id?: number | null;
+  itunes_track_url?: string | null;
+  isrc?: string | null;
+}
+
+export interface AnthemTrack extends TrackSummary {
+  note?: string | null;
+}
+
 export interface FeedReactionSummary {
   emoji: VibeEmoji;
   count: number;
@@ -72,7 +93,107 @@ export interface UserProfile {
   sharing: boolean;
   ghostUntilEpochMs?: number | null;
   historyDays: number;
+  bio?: string;
+  vibeTag?: string;
+  anthemTrack?: AnthemTrack | null;
+  favoriteTracks?: TrackSummary[];
 }
+
+export type ChatRoomKind = 'dm' | 'group';
+
+export interface ChatMember {
+  userId: string;
+  username: string;
+  displayName?: string | null;
+  role: 'admin' | 'member';
+  isLive: boolean;
+  liveTrackTitle?: string | null;
+  liveTrackArtist?: string | null;
+}
+
+export interface ChatRoom {
+  roomId: string;
+  kind: ChatRoomKind;
+  title: string;
+  subtitle: string;
+  peerUserId?: string | null;
+  peerUsername?: string | null;
+  memberCount: number;
+  liveCount: number;
+  members: ChatMember[];
+  unreadCount: number;
+  lastMessageAt: string;
+  lastMessagePreview: string;
+}
+
+export interface ChatMessage {
+  id: number;
+  roomId: string;
+  seq: number;
+  senderId: string;
+  senderUsername: string;
+  senderDisplayName?: string | null;
+  body: string;
+  track: TrackSummary | null;
+  createdAt: string;
+}
+
+export interface FeedPostComment {
+  id: number;
+  authorId: string;
+  authorUsername: string;
+  authorDisplayName?: string | null;
+  body: string;
+  createdAt: string;
+}
+
+export interface FeedPost {
+  id: string;
+  authorId: string;
+  authorUsername: string;
+  authorDisplayName?: string | null;
+  groupId?: string | null;
+  groupName?: string | null;
+  caption: string;
+  track: TrackSummary | null;
+  createdAt: string;
+  reactions: FeedReactionSummary[];
+  commentCount: number;
+  recentComments: FeedPostComment[];
+}
+
+export type FeedbackCategory = 'idea' | 'bug' | 'design' | 'match' | 'other';
+export type FeedbackStatus = 'new' | 'reviewed' | 'planned' | 'resolved';
+
+export interface FeedbackEntry {
+  id: number;
+  category: FeedbackCategory;
+  rating: number | null;
+  message: string;
+  status: FeedbackStatus;
+  githubIssueUrl?: string | null;
+  createdAt: string;
+}
+
+export interface AppReleaseInfo {
+  tagName: string;
+  version: string;
+  name: string;
+  body: string;
+  htmlUrl: string;
+  publishedAt?: string | null;
+  apkUrl?: string | null;
+  apkName?: string | null;
+  sha256?: string | null;
+}
+
+export type UpdateCheckStatus =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'update_available'
+  | 'no_releases'
+  | 'error';
 
 export interface FriendSummary {
   userId: string;

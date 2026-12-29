@@ -129,7 +129,7 @@ object AuthCallbackParser {
             "invalid_username" in lower ->
                 "Invalid username: use 3-24 characters (letters, numbers, . or _)."
             "invalid_credentials" in lower || "invalid login credentials" in lower ->
-                "Incorrect email or password. If you don't have a password account yet, choose Create account."
+                "Incorrect email/username or password. If you don't have a password account yet, choose Create account."
             "over_email_send_rate_limit" in lower || "email rate limit" in lower || "rate_limit" in lower || "429" in lower ->
                 "Too many email requests. Wait a minute and try again, or sign in with password / Google."
             "same_password" in lower || "different from the old password" in lower ->

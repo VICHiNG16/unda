@@ -221,6 +221,12 @@ class AuthRepositoryImpl(
                                         runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull()
                                     },
                                     historyDays = profile.historyDays,
+                                    bio = profile.bio.orEmpty(),
+                                    vibeTag = profile.vibeTag.orEmpty(),
+                                    anthem = profile.anthemTrack?.toAnthemTrackOrNull(),
+                                    favoriteTracks = profile.favoriteTracks
+                                        ?.mapNotNull { (it as? JsonObject)?.toTrackSummaryOrNull() }
+                                        .orEmpty(),
                                 )
                             } else {
                                 UserProfile(
@@ -287,9 +293,35 @@ class AuthRepositoryImpl(
 
     override suspend fun signInWithEmailPassword(email: String, password: String): Result<Unit> = runCatching {
         val sb = client ?: error("Supabase backend is not configured in local.properties")
-        sb.auth.signInWith(Email) {
-            this.email = email.trim()
-            this.password = password
+        val identifier = email.trim()
+        if (identifier.contains('@') && !identifier.startsWith('@')) {
+            sb.auth.signInWith(Email) {
+                this.email = identifier
+                this.password = password
+            }
+        } else {
+            val response = sb.functions.invoke(
+                "login-account",
+                buildJsonObject {
+                    put("identifier", identifier)
+                    put("password", password)
+                },
+            )
+            val body = response.bodyAsText()
+            if (!response.status.isSuccess()) {
+                error(body)
+            }
+            val json = Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject
+            val accessToken = json["access_token"]?.jsonPrimitive?.contentOrNull
+                ?: error("Missing access token")
+            val refreshToken = json["refresh_token"]?.jsonPrimitive?.contentOrNull
+                ?: error("Missing refresh token")
+            sb.auth.importAuthToken(
+                accessToken = accessToken,
+                refreshToken = refreshToken,
+                retrieveUser = true,
+                autoRefresh = true,
+            )
         }
         prefs?.setDemoModeEnabled(false)
         profileRefreshTrigger.value += 1
@@ -418,6 +450,12 @@ class AuthRepositoryImpl(
             displayName = dto.displayName,
             sharing = dto.sharing == 1,
             historyDays = dto.historyDays,
+            bio = dto.bio.orEmpty(),
+            vibeTag = dto.vibeTag.orEmpty(),
+            anthem = dto.anthemTrack?.toAnthemTrackOrNull(),
+            favoriteTracks = dto.favoriteTracks
+                ?.mapNotNull { (it as? JsonObject)?.toTrackSummaryOrNull() }
+                .orEmpty(),
         )
     }.mapAuthError()
 
@@ -468,6 +506,10 @@ private data class ProfileDto(
     val sharing: Int = 1,
     @SerialName("ghost_until") val ghostUntil: String? = null,
     @SerialName("history_days") val historyDays: Int = 30,
+    val bio: String? = null,
+    @SerialName("vibe_tag") val vibeTag: String? = null,
+    @SerialName("anthem_track") val anthemTrack: JsonObject? = null,
+    @SerialName("favorite_tracks") val favoriteTracks: JsonArray? = null,
 )
 
 @Serializable
@@ -1153,6 +1195,12 @@ class FriendsRepositoryImpl(
                 displayName = dto.profile.displayName,
                 sharing = dto.profile.sharing == 1,
                 historyDays = dto.profile.historyDays,
+                bio = dto.profile.bio.orEmpty(),
+                vibeTag = dto.profile.vibeTag.orEmpty(),
+                anthem = dto.profile.anthemTrack?.toAnthemTrackOrNull(),
+                favoriteTracks = dto.profile.favoriteTracks
+                    ?.mapNotNull { (it as? JsonObject)?.toTrackSummaryOrNull() }
+                    .orEmpty(),
             ),
             nowPlaying = nowPlayingItem,
             recentListens = listens,

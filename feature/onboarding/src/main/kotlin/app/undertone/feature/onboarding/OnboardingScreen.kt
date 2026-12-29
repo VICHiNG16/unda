@@ -163,7 +163,7 @@ fun OnboardingScreen(
     }
 
     val immediateUsernameTrimmed = username.trim().lowercase()
-    val canSubmitUsername = immediateUsernameTrimmed.isEmpty() || USERNAME_REGEX.matches(immediateUsernameTrimmed)
+    val canSubmitUsername = USERNAME_REGEX.matches(immediateUsernameTrimmed)
 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -421,7 +421,6 @@ fun OnboardingScreen(
                                 label = "Email",
                                 value = email,
                                 onValueChange = { email = it },
-                                placeholder = "you@example.com",
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Email,
                                     imeAction = ImeAction.Done,
@@ -492,12 +491,11 @@ fun OnboardingScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             AuthInputField(
-                                label = "Email",
+                                label = if (authTab == AuthTab.SIGN_UP) "Email" else "Email or username",
                                 value = email,
                                 onValueChange = { email = it },
-                                placeholder = "you@example.com",
                                 keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Email,
+                                    keyboardType = if (authTab == AuthTab.SIGN_UP) KeyboardType.Email else KeyboardType.Text,
                                     imeAction = ImeAction.Next,
                                 ),
                             )
@@ -506,7 +504,6 @@ fun OnboardingScreen(
                                 label = if (authTab == AuthTab.SIGN_UP) "Password (min. 6 characters)" else "Password",
                                 value = password,
                                 onValueChange = { password = it },
-                                placeholder = if (authTab == AuthTab.SIGN_UP) "Min. 6 characters" else "Enter your password",
                                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Password,
@@ -549,10 +546,9 @@ fun OnboardingScreen(
                             if (authTab == AuthTab.SIGN_UP) {
                                 val showValidation = validatedUsername.isNotEmpty()
                                 AuthInputField(
-                                    label = "Username (optional)",
+                                    label = "Username",
                                     value = username,
                                     onValueChange = { username = it },
-                                    placeholder = "alex_music",
                                     isError = showValidation && !usernameFormatValid,
                                     keyboardOptions = KeyboardOptions(
                                         keyboardType = KeyboardType.Ascii,
@@ -679,7 +675,7 @@ fun OnboardingScreen(
                             label = if (isBusy) "Sending..." else "Email me a sign-in link",
                             enabled = !isBusy,
                             onClick = {
-                                if (email.isBlank()) {
+                                if (email.isBlank() || !email.contains('@') || email.trim().startsWith('@')) {
                                     isError = true
                                     statusMessage = "Enter your email address above first."
                                     return@SecondaryActionButton
@@ -1127,7 +1123,7 @@ private fun AuthInputField(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
-    placeholder: String,
+    placeholder: String = "",
     modifier: Modifier = Modifier,
     isError: Boolean = false,
     visualTransformation: VisualTransformation = VisualTransformation.None,
@@ -1170,7 +1166,7 @@ private fun AuthInputField(
                 .padding(horizontal = 14.dp, vertical = 11.dp),
         ) {
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (value.isEmpty()) {
+                if (value.isEmpty() && placeholder.isNotEmpty()) {
                     Text(
                         text = placeholder,
                         style = MaterialTheme.typography.bodyMedium.copy(color = UndertoneTextTertiary),

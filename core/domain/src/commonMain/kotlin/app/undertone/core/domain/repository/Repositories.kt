@@ -1,12 +1,20 @@
 package app.undertone.core.domain.repository
 
+import app.undertone.core.model.AnthemTrack
 import app.undertone.core.model.AppRemoteConfig
+import app.undertone.core.model.AppUpdateInfo
+import app.undertone.core.model.ChatMessageItem
+import app.undertone.core.model.ChatRoomSummary
 import app.undertone.core.model.CompletedListen
 import app.undertone.core.model.FeedPage
+import app.undertone.core.model.FeedPostComment
+import app.undertone.core.model.FeedPostItem
 import app.undertone.core.model.FriendRequestItem
 import app.undertone.core.model.FriendSummary
 import app.undertone.core.model.NowPlayingEmission
 import app.undertone.core.model.ScrobbleMode
+import app.undertone.core.model.TrackSummary
+import app.undertone.core.model.UserFeedbackItem
 import app.undertone.core.model.UserPrivacySettings
 import app.undertone.core.model.UserProfile
 import app.undertone.core.model.UserProfileDetail
@@ -87,4 +95,25 @@ interface SettingsRepository {
     suspend fun setDemoModeEnabled(enabled: Boolean)
     suspend fun setPackageOverride(packageName: String, label: String, allowed: Boolean)
     suspend fun removePackageOverride(packageName: String)
+}
+
+interface SocialRepository {
+    suspend fun listChatRooms(): Result<List<ChatRoomSummary>>
+    suspend fun openOrCreateDm(friendId: String): Result<String>
+    suspend fun createChatGroup(name: String, subtitle: String = "", memberIds: List<String> = emptyList()): Result<String>
+    suspend fun addChatGroupMembers(roomId: String, memberIds: List<String>): Result<Int>
+    suspend fun updateChatGroup(roomId: String, name: String, subtitle: String = ""): Result<Unit>
+    suspend fun leaveChatGroup(roomId: String): Result<Unit>
+    suspend fun getChatMessages(roomId: String, beforeId: Long? = null, afterId: Long? = null, limit: Int = 40): Result<List<ChatMessageItem>>
+    suspend fun sendChatMessage(roomId: String, body: String = "", track: TrackSummary? = null): Result<ChatMessageItem>
+    suspend fun listFeedPosts(groupId: String? = null, limit: Int = 30): Result<List<FeedPostItem>>
+    suspend fun createFeedPost(caption: String, track: TrackSummary?, groupId: String? = null): Result<FeedPostItem>
+    suspend fun toggleFeedPostReaction(postId: String, emoji: String): Result<String>
+    suspend fun addFeedPostComment(postId: String, body: String): Result<FeedPostComment>
+    suspend fun getFeedPostComments(postId: String): Result<List<FeedPostComment>>
+    suspend fun deleteFeedPost(postId: String): Result<Unit>
+    suspend fun updateProfileCustomization(displayName: String?, bio: String, vibeTag: String, anthem: AnthemTrack?, favoriteTracks: List<TrackSummary>): Result<Unit>
+    suspend fun submitFeedback(category: String, message: String, rating: Int? = null, appVersion: String = ""): Result<UserFeedbackItem>
+    suspend fun listMyFeedback(): Result<List<UserFeedbackItem>>
+    suspend fun checkForAppUpdates(currentVersionName: String): Result<AppUpdateInfo>
 }

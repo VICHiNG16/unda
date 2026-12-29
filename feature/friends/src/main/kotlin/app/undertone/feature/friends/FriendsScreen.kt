@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -73,6 +74,7 @@ import app.undertone.core.ui.LiveSignalBars
 import app.undertone.core.ui.QrCodeCanvas
 import app.undertone.core.ui.UndertoneAccentMuted
 import app.undertone.core.ui.UndertoneBg
+import app.undertone.core.ui.UndertoneCircleIconButton
 import app.undertone.core.ui.UndertoneError
 import app.undertone.core.ui.UndertoneErrorMuted
 import app.undertone.core.ui.UndertoneHairline
@@ -117,6 +119,7 @@ fun FriendsScreen(
     onRequestsCountChanged: (Int) -> Unit = {},
     feedRepository: FeedRepository? = null,
     onOpenAuth: () -> Unit = {},
+    onMessageFriend: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -670,6 +673,7 @@ fun FriendsScreen(
                                     presence = feedByUser[friend.userId],
                                     showDivider = false,
                                     onClick = { onOpenProfile(friend.userId) },
+                                    onMessage = onMessageFriend?.let { cb -> { cb(friend.userId) } },
                                 )
                             }
                         }
@@ -1212,6 +1216,7 @@ private fun CircleFriendRow(
     presence: FeedItem?,
     showDivider: Boolean,
     onClick: () -> Unit,
+    onMessage: (() -> Unit)? = null,
 ) {
     val isLive = presence?.displayStatus == FeedDisplayStatus.LISTENING_NOW
     val isPaused = presence?.displayStatus == FeedDisplayStatus.PAUSED
@@ -1363,12 +1368,23 @@ private fun CircleFriendRow(
                 }
             }
 
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = UndertoneTextTertiary,
-                modifier = Modifier.size(18.dp),
-            )
+            if (onMessage != null) {
+                UndertoneCircleIconButton(
+                    onClick = onMessage,
+                    icon = Icons.Rounded.ChatBubbleOutline,
+                    contentDescription = "Message ${friend.displayName ?: friend.username}",
+                    size = 34.dp,
+                    containerColor = UndertoneAccentMuted,
+                    tint = UndertonePrimary,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = UndertoneTextTertiary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
 
         if (showDivider) {

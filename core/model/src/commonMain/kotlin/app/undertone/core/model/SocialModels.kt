@@ -3,6 +3,12 @@ package app.undertone.core.model
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class AnthemTrack(
+    val track: TrackSummary,
+    val note: String = "",
+)
+
+@Serializable
 data class UserProfile(
     val id: String,
     val username: String,
@@ -11,6 +17,10 @@ data class UserProfile(
     val sharing: Boolean = true,
     val ghostUntilEpochMs: Long? = null,
     val historyDays: Int = 30,
+    val bio: String = "",
+    val vibeTag: String = "",
+    val anthem: AnthemTrack? = null,
+    val favoriteTracks: List<TrackSummary> = emptyList(),
 ) {
     fun isGhostActive(nowEpochMs: Long): Boolean =
         ghostUntilEpochMs != null && ghostUntilEpochMs > nowEpochMs
@@ -178,4 +188,93 @@ data class UserPrivacySettings(
     val preferredPlatform: StreamingPlatform = StreamingPlatform.SPOTIFY,
     val historyDays: Int = 30,
     val scrobbleMode: ScrobbleMode = ScrobbleMode.STANDARD_LASTFM,
+)
+
+@Serializable
+data class ChatMemberSummary(
+    val userId: String,
+    val username: String,
+    val displayName: String? = null,
+    val role: String = "member",
+    val isLive: Boolean = false,
+    val liveTrackTitle: String? = null,
+    val liveTrackArtist: String? = null,
+)
+
+@Serializable
+data class ChatRoomSummary(
+    val roomId: String,
+    val kind: String,
+    val title: String,
+    val subtitle: String = "",
+    val peerUserId: String? = null,
+    val peerUsername: String? = null,
+    val memberCount: Int = 0,
+    val liveCount: Int = 0,
+    val members: List<ChatMemberSummary> = emptyList(),
+    val unreadCount: Int = 0,
+    val lastMessageAtEpochMs: Long = 0L,
+    val lastMessagePreview: String = "",
+)
+
+@Serializable
+data class ChatMessageItem(
+    val id: Long,
+    val roomId: String,
+    val seq: Long = 0L,
+    val senderId: String,
+    val senderUsername: String,
+    val senderDisplayName: String? = null,
+    val body: String = "",
+    val track: TrackSummary? = null,
+    val createdAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class FeedPostComment(
+    val id: Long,
+    val authorId: String,
+    val authorUsername: String,
+    val authorDisplayName: String? = null,
+    val body: String,
+    val createdAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class FeedPostItem(
+    val id: String,
+    val authorId: String,
+    val authorUsername: String,
+    val authorDisplayName: String? = null,
+    val groupId: String? = null,
+    val groupName: String? = null,
+    val caption: String = "",
+    val track: TrackSummary? = null,
+    val createdAtEpochMs: Long = 0L,
+    val reactions: List<FeedReactionSummary> = emptyList(),
+    val commentCount: Int = 0,
+    val recentComments: List<FeedPostComment> = emptyList(),
+)
+
+@Serializable
+data class UserFeedbackItem(
+    val id: Long,
+    val category: String,
+    val rating: Int? = null,
+    val message: String,
+    val status: String = "new",
+    val githubIssueUrl: String? = null,
+    val createdAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class AppUpdateInfo(
+    val currentVersion: String,
+    val latestVersion: String? = null,
+    val hasUpdate: Boolean = false,
+    val releaseNotes: String = "",
+    val releaseUrl: String? = null,
+    val apkDownloadUrl: String? = null,
+    val sha256Checksum: String? = null,
+    val checkedAtEpochMs: Long = 0L,
 )

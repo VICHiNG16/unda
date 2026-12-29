@@ -1,10 +1,12 @@
 package app.undertone.feature.settings
 
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,17 +22,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,9 +72,15 @@ import androidx.compose.ui.unit.sp
 import app.undertone.core.detection.PermissionHelper
 import app.undertone.core.domain.repository.AuthRepository
 import app.undertone.core.domain.repository.SettingsRepository
+import app.undertone.core.domain.repository.SocialRepository
+import app.undertone.core.model.AppUpdateInfo
 import app.undertone.core.model.ScrobbleMode
 import app.undertone.core.model.StreamingPlatform
+import app.undertone.core.model.UserFeedbackItem
 import app.undertone.core.model.UserPrivacySettings
+import app.undertone.core.ui.OndaPillChip
+import app.undertone.core.ui.OndaTextInput
+import app.undertone.core.ui.UndertoneAccentMuted
 import app.undertone.core.ui.UndertoneBg
 import app.undertone.core.ui.UndertoneError
 import app.undertone.core.ui.UndertoneHeader
@@ -85,6 +99,7 @@ import app.undertone.core.ui.UndertoneTextPrimary
 import app.undertone.core.ui.UndertoneTextSecondary
 import app.undertone.core.ui.UndertoneTextTertiary
 import app.undertone.core.ui.UndertoneWarning
+import app.undertone.core.ui.formatRelativeTimeCompact
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -97,6 +112,8 @@ fun SettingsScreen(
     authRepository: AuthRepository,
     onOpenDetectionLab: () -> Unit,
     onOpenAuth: () -> Unit = {},
+    socialRepository: SocialRepository? = null,
+    currentVersionName: String = "",
 ) {
     val context = LocalContext.current
     val windowInfo = LocalWindowInfo.current
@@ -142,6 +159,15 @@ fun SettingsScreen(
     var confirmNewPassword by remember { mutableStateOf("") }
     var passwordError by remember { mutableStateOf<String?>(null) }
     var isUpdatingPassword by remember { mutableStateOf(false) }
+
+    var showFeedbackModal by remember { mutableStateOf(false) }
+    var myFeedbackExpanded by remember { mutableStateOf(false) }
+    var myFeedbackItems by remember { mutableStateOf<List<UserFeedbackItem>>(emptyList()) }
+    var isLoadingMyFeedback by remember { mutableStateOf(false) }
+    var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+    var releaseNotesExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentUser?.id, currentUser?.username, currentUser?.displayName) {
         val u = currentUser
@@ -726,6 +752,346 @@ fun SettingsScreen(
                 }
             }
 
+            // 6. FEEDBACK & APP UPDATES
+            if (socialRepository != null) {
+                item(key = "feedback_section") {
+                    UndertoneSection(
+                        title = "Feedback",
+                        trailingLabel = if (myFeedbackItems.isNotEmpty()) "${myFeedbackItems.size} sent" else null,
+                    ) {
+                        UndertoneSettingRow(
+                            title = "Send feedback",
+                            subtitle = "Ideas, bugs, design notes, or music match reports",
+                            icon = Icons.Rounded.Feedback,
+                            iconTint = UndertonePrimary,
+                            showChevron = true,
+                            onClick = { showFeedbackModal = true },
+                        )
+                        if (currentUser != null) {
+                            UndertoneSettingRow(
+                                title = "My sent feedback",
+                                subtitle = if (myFeedbackExpanded) "Tap to collapse" else "Track status of your submissions",
+                                icon = if (myFeedbackExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                onClick = {
+                                    myFeedbackExpanded = !myFeedbackExpanded
+                                    if (myFeedbackExpanded) {
+                                        scope.launch {
+                                            isLoadingMyFeedback = true
+                                            socialRepository.listMyFeedback()
+                                                .onSuccess { myFeedbackItems = it }
+                                            isLoadingMyFeedback = false
+                                        }
+                                    }
+                                },
+                            )
+                            if (myFeedbackExpanded) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                ) {
+                                    when {
+                                        isLoadingMyFeedback -> Text(
+                                            text = "Loading...",
+                                            style = UndertoneMonoStyle.copy(color = UndertoneTextSecondary),
+                                        )
+                                        myFeedbackItems.isEmpty() -> Text(
+                                            text = "No feedback submitted yet.",
+                                            style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                        )
+                                        else -> myFeedbackItems.forEach { entry ->
+                                            Column(
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(UndertoneRadius.Control))
+                                                    .background(UndertoneBg)
+                                                    .padding(10.dp),
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(CircleShape)
+                                                                .background(UndertoneAccentMuted)
+                                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                                        ) {
+                                                            Text(
+                                                                text = entry.status.uppercase(),
+                                                                style = UndertoneLabelStyle.copy(
+                                                                    fontSize = 8.sp,
+                                                                    color = UndertonePrimary,
+                                                                ),
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = entry.category.uppercase(),
+                                                            style = UndertoneLabelStyle.copy(
+                                                                fontSize = 9.sp,
+                                                                color = UndertoneTextSecondary,
+                                                            ),
+                                                        )
+                                                        entry.rating?.let { r ->
+                                                            Text(
+                                                                text = "$r/5",
+                                                                style = UndertoneMonoStyle.copy(
+                                                                    fontSize = 10.sp,
+                                                                    color = UndertoneWarning,
+                                                                ),
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = formatRelativeTimeCompact(entry.createdAtEpochMs),
+                                                        style = UndertoneMonoStyle.copy(
+                                                            fontSize = 9.sp,
+                                                            color = UndertoneTextTertiary,
+                                                        ),
+                                                    )
+                                                }
+                                                Text(
+                                                    text = entry.message,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        color = UndertoneTextPrimary,
+                                                    ),
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (!entry.githubIssueUrl.isNullOrBlank()) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                        modifier = Modifier.clickable {
+                                                            runCatching {
+                                                                context.startActivity(
+                                                                    Intent(Intent.ACTION_VIEW, Uri.parse(entry.githubIssueUrl)),
+                                                                )
+                                                            }
+                                                        },
+                                                    ) {
+                                                        Text(
+                                                            text = "View issue",
+                                                            style = UndertoneMonoStyle.copy(
+                                                                fontSize = 10.sp,
+                                                                color = UndertonePrimary,
+                                                            ),
+                                                        )
+                                                        Icon(
+                                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                                            contentDescription = null,
+                                                            tint = UndertonePrimary,
+                                                            modifier = Modifier.size(11.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "app_updates_section") {
+                    val info = updateInfo
+                    val statusLabel = when {
+                        isCheckingUpdates -> "CHECKING"
+                        info == null -> if (currentVersionName.isNotBlank()) "v$currentVersionName" else null
+                        info.hasUpdate -> "UPDATE AVAILABLE"
+                        else -> "UP TO DATE"
+                    }
+                    UndertoneSection(
+                        title = "App updates",
+                        trailingLabel = statusLabel,
+                        contentPadding = PaddingValues(14.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = if (info?.hasUpdate == true) UndertonePrimary else UndertoneTextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (currentVersionName.isNotBlank()) "Unda v$currentVersionName" else "Unda",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            color = UndertoneTextPrimary,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    )
+                                    val sub = when {
+                                        info == null -> "Check GitHub Releases for newer builds"
+                                        info.hasUpdate && !info.latestVersion.isNullOrBlank() -> "Latest: v${info.latestVersion!!.removePrefix("v")}"
+                                        else -> "You're running the latest release"
+                                    }
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                    )
+                                }
+                                if (info != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (info.hasUpdate) UndertoneAccentMuted else UndertoneSurfaceHigh)
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = if (info.hasUpdate) "UPDATE" else "CURRENT",
+                                            style = UndertoneLabelStyle.copy(
+                                                fontSize = 9.sp,
+                                                color = if (info.hasUpdate) UndertonePrimary else UndertoneTextSecondary,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+
+                            updateError?.let { err ->
+                                Text(
+                                    text = err,
+                                    style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneError),
+                                )
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .background(UndertoneSurfaceHigh)
+                                        .clickable(enabled = !isCheckingUpdates) {
+                                            scope.launch {
+                                                isCheckingUpdates = true
+                                                updateError = null
+                                                socialRepository.checkForAppUpdates(currentVersionName)
+                                                    .onSuccess {
+                                                        updateInfo = it
+                                                        if (it.hasUpdate) releaseNotesExpanded = true
+                                                    }
+                                                    .onFailure {
+                                                        updateError = it.message ?: "Could not check for updates."
+                                                    }
+                                                isCheckingUpdates = false
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                ) {
+                                    Text(
+                                        text = if (isCheckingUpdates) "Checking..." else "Check for updates",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = UndertoneTextPrimary,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+
+                                val downloadUrl = info?.apkDownloadUrl?.takeIf { it.isNotBlank() }
+                                    ?: info?.releaseUrl?.takeIf { it.isNotBlank() }
+                                if (info?.hasUpdate == true && downloadUrl != null) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(UndertonePrimary)
+                                            .clickable {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)),
+                                                    )
+                                                }
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    ) {
+                                        Text(
+                                            text = "Download APK",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = UndertoneOnPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (info != null && (info.releaseNotes.isNotBlank() || !info.sha256Checksum.isNullOrBlank())) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { releaseNotesExpanded = !releaseNotesExpanded }
+                                            .padding(vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = "RELEASE NOTES",
+                                            style = UndertoneLabelStyle.copy(
+                                                fontSize = 9.sp,
+                                                color = UndertoneTextTertiary,
+                                            ),
+                                        )
+                                        Icon(
+                                            imageVector = if (releaseNotesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = UndertoneTextTertiary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    if (releaseNotesExpanded) {
+                                        if (info.releaseNotes.isNotBlank()) {
+                                            Text(
+                                                text = info.releaseNotes,
+                                                style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                            )
+                                        }
+                                        if (!info.sha256Checksum.isNullOrBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(UndertoneRadius.Sm))
+                                                    .background(UndertoneBg)
+                                                    .padding(10.dp),
+                                            ) {
+                                                Text(
+                                                    text = "SHA-256: ${info.sha256Checksum}",
+                                                    style = UndertoneMonoStyle.copy(
+                                                        fontSize = 10.sp,
+                                                        color = UndertoneTextSecondary,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             feedback?.let { msg ->
                 item {
                     Text(
@@ -738,6 +1104,17 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showFeedbackModal && socialRepository != null) {
+        FeedbackModal(
+            socialRepository = socialRepository,
+            currentVersionName = currentVersionName,
+            onSubmitted = { item ->
+                myFeedbackItems = listOf(item) + myFeedbackItems
+            },
+            onDismiss = { showFeedbackModal = false },
+        )
     }
 
     if (showChangePassword) {
@@ -959,4 +1336,168 @@ private fun UndertoneSwitch(
             uncheckedBorderColor = Color.Transparent,
         ),
     )
+}
+
+private val FEEDBACK_CATEGORIES = listOf(
+    "idea" to "Idea",
+    "bug" to "Bug",
+    "design" to "Design",
+    "match" to "Music Match",
+    "other" to "Other",
+)
+
+@Composable
+private fun FeedbackModal(
+    socialRepository: SocialRepository,
+    currentVersionName: String,
+    onSubmitted: (UserFeedbackItem) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var category by remember { mutableStateOf("idea") }
+    var rating by remember { mutableStateOf<Int?>(null) }
+    var message by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var submittedItem by remember { mutableStateOf<UserFeedbackItem?>(null) }
+
+    val confirmed = submittedItem
+    if (confirmed != null) {
+        UndertoneModal(
+            onDismissRequest = onDismiss,
+            eyebrow = "RECEIVED",
+            title = "Thanks for the feedback",
+            dismissLabel = "Done",
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Your ${confirmed.category} note was saved and queued for review.",
+                    style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                )
+                if (!confirmed.githubIssueUrl.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                            .background(UndertoneAccentMuted)
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(confirmed.githubIssueUrl)),
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = "View GitHub issue",
+                            style = UndertoneMonoStyle.copy(
+                                fontSize = 11.sp,
+                                color = UndertonePrimary,
+                            ),
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            tint = UndertonePrimary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    UndertoneModal(
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        eyebrow = "FEEDBACK",
+        title = "Share your thoughts",
+        confirmLabel = if (isSubmitting) "Sending..." else "Submit",
+        dismissLabel = "Cancel",
+        confirmEnabled = !isSubmitting && message.trim().length >= 3,
+        onConfirm = {
+            scope.launch {
+                isSubmitting = true
+                errorMsg = null
+                socialRepository.submitFeedback(
+                    category = category,
+                    message = message.trim(),
+                    rating = rating,
+                    appVersion = currentVersionName,
+                ).onSuccess { item ->
+                    submittedItem = item
+                    onSubmitted(item)
+                }.onFailure { err ->
+                    errorMsg = err.message ?: "Could not send feedback."
+                }
+                isSubmitting = false
+            }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "CATEGORY",
+                    style = UndertoneLabelStyle.copy(
+                        fontSize = 9.sp,
+                        color = UndertoneTextTertiary,
+                    ),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    FEEDBACK_CATEGORIES.forEach { (key, label) ->
+                        OndaPillChip(
+                            label = label,
+                            selected = category == key,
+                            onClick = { category = key },
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "RATING (OPTIONAL)",
+                    style = UndertoneLabelStyle.copy(
+                        fontSize = 9.sp,
+                        color = UndertoneTextTertiary,
+                    ),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (1..5).forEach { score ->
+                        OndaPillChip(
+                            label = "$score",
+                            selected = rating == score,
+                            onClick = { rating = if (rating == score) null else score },
+                        )
+                    }
+                }
+            }
+
+            OndaTextInput(
+                label = "Message",
+                value = message,
+                onValueChange = {
+                    message = it
+                    errorMsg = null
+                },
+                placeholder = "Tell us what worked well or what we should improve...",
+                singleLine = false,
+                minHeight = 96.dp,
+                maxLength = 2000,
+            )
+
+            errorMsg?.let { err ->
+                Text(
+                    text = err,
+                    style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneError),
+                )
+            }
+        }
+    }
 }

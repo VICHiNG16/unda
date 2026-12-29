@@ -28,3 +28,9 @@ verify_jwt = true
 
 [functions.register-account]
 verify_jwt = false
+
+[functions.login-account]
+verify_jwt = false
+
+[functions.submit-feedback]
+verify_jwt = false

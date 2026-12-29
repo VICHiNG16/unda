@@ -1,0 +1,587 @@
+import {
+  AnthemTrack,
+  APP_VERSION,
+  AppReleaseInfo,
+  ChatMember,
+  ChatMessage,
+  ChatRoom,
+  FeedbackCategory,
+  FeedbackEntry,
+  FeedbackStatus,
+  FeedPost,
+  FeedPostComment,
+  FeedReactionSummary,
+  GITHUB_REPO,
+  TrackJson,
+  TrackSummary,
+  VibeEmoji,
+} from '../types';
+import { extractFunctionError, mapAuthError, supabase } from './supabase';
+
+// ── Track JSON conversion ────────────────────────────────────────────────────
+
+export function trackToJson(track: TrackSummary | null | undefined): TrackJson | null {
+  if (!track || !track.title?.trim() || !track.artist?.trim()) return null;
+  return {
+    track_id: track.id ?? null,
+    title: track.title.trim(),
+    artist: track.artist.trim(),
+    album: track.album ?? null,
+    cover_url: track.coverUrl ?? null,
+    duration_ms: track.durationMs ?? null,
+    deezer_id: track.deezerId ?? null,
+    itunes_id: track.itunesId ?? null,
+    itunes_track_url: track.itunesTrackUrl ?? null,
+    isrc: track.isrc ?? null,
+  };
+}
+
+export function anthemToJson(anthem: AnthemTrack | null | undefined): (TrackJson & { note?: string }) | null {
+  const base = trackToJson(anthem);
+  if (!base) return null;
+  const note = anthem?.note?.trim();
+  return note ? { ...base, note: note.slice(0, 80) } : base;
+}
+
+export function jsonToTrack(raw: unknown): TrackSummary | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+  const artist = typeof obj.artist === 'string' ? obj.artist.trim() : '';
+  if (!title && !artist) return null;
+  return {
+    id: (obj.track_id as string | null) ?? (obj.id as string | null) ?? null,
+    title,
+    artist,
+    album: (obj.album as string | null) ?? null,
+    coverUrl: (obj.cover_url as string | null) ?? (obj.coverUrl as string | null) ?? null,
+    durationMs: obj.duration_ms != null ? Number(obj.duration_ms) : obj.durationMs != null ? Number(obj.durationMs) : null,
+    deezerId: obj.deezer_id != null ? Number(obj.deezer_id) : obj.deezerId != null ? Number(obj.deezerId) : null,
+    itunesId: obj.itunes_id != null ? Number(obj.itunes_id) : obj.itunesId != null ? Number(obj.itunesId) : null,
+    itunesTrackUrl: (obj.itunes_track_url as string | null) ?? (obj.itunesTrackUrl as string | null) ?? null,
+    isrc: (obj.isrc as string | null) ?? null,
+  };
+}
+
+export function jsonToAnthem(raw: unknown): AnthemTrack | null {
+  const base = jsonToTrack(raw);
+  if (!base) return null;
+  const obj = raw as Record<string, unknown>;
+  const note = typeof obj.note === 'string' ? obj.note.trim() : '';
+  return { ...base, note: note || null };
+}
+
+export function jsonToTrackList(raw: unknown): TrackSummary[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => jsonToTrack(item)).filter((t): t is TrackSummary => t !== null);
+}
+
+export async function lookupPublicArtwork(artist: string, title: string): Promise<Partial<TrackSummary>> {
+  const term = `${artist} ${title}`.trim();
+  if (!term) return {};
+  try {
+    const res = await fetch(
+      `https://itunes.apple.com/search?entity=song&limit=1&term=${encodeURIComponent(term)}`,
+    );
+    if (!res.ok) return {};
+    const json = await res.json();
+    const hit = json?.results?.[0];
+    if (!hit) return {};
+    const art100 = typeof hit.artworkUrl100 === 'string' ? hit.artworkUrl100 : null;
+    return {
+      album: typeof hit.collectionName === 'string' ? hit.collectionName : null,
+      coverUrl: art100 ? art100.replace(/100x100bb/i, '300x300bb') : null,
+      itunesId: typeof hit.trackId === 'number' ? hit.trackId : null,
+      itunesTrackUrl: typeof hit.trackViewUrl === 'string' ? hit.trackViewUrl : null,
+      durationMs: typeof hit.trackTimeMillis === 'number' ? hit.trackTimeMillis : null,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function trackDedupeKey(track: TrackSummary): string {
+  return `${track.artist.trim().toLowerCase()}::${track.title.trim().toLowerCase()}`;
+}
+
+// ── Profile Customization ────────────────────────────────────────────────────
+
+export async function updateProfileCustomization(params: {
+  displayName?: string | null;
+  bio: string;
+  vibeTag: string;
+  anthemTrack: AnthemTrack | null;
+  favoriteTracks: TrackSummary[];
+}): Promise<void> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { error } = await supabase.rpc('update_profile_customization', {
+    p_display_name: params.displayName?.trim() || null,
+    p_bio: params.bio.trim().slice(0, 160),
+    p_vibe_tag: params.vibeTag.trim().slice(0, 32),
+    p_anthem_track: anthemToJson(params.anthemTrack),
+    p_favorite_tracks: params.favoriteTracks
+      .slice(0, 4)
+      .map((t) => trackToJson(t))
+      .filter((t): t is TrackJson => t !== null),
+  });
+  if (error) throw new Error(mapAuthError(error));
+}
+
+// ── Chat & Named Groups ──────────────────────────────────────────────────────
+
+function mapChatMember(raw: Record<string, unknown>): ChatMember {
+  return {
+    userId: String(raw.user_id ?? ''),
+    username: String(raw.username ?? ''),
+    displayName: (raw.display_name as string | null) ?? null,
+    role: raw.role === 'admin' ? 'admin' : 'member',
+    isLive: Boolean(raw.is_live),
+    liveTrackTitle: (raw.live_track_title as string | null) ?? null,
+    liveTrackArtist: (raw.live_track_artist as string | null) ?? null,
+  };
+}
+
+function mapChatRoom(raw: Record<string, unknown>): ChatRoom {
+  const membersRaw = Array.isArray(raw.members) ? raw.members : [];
+  return {
+    roomId: String(raw.room_id ?? ''),
+    kind: raw.kind === 'group' ? 'group' : 'dm',
+    title: String(raw.title ?? 'Conversation'),
+    subtitle: String(raw.subtitle ?? ''),
+    peerUserId: (raw.peer_user_id as string | null) ?? null,
+    peerUsername: (raw.peer_username as string | null) ?? null,
+    memberCount: Number(raw.member_count ?? membersRaw.length ?? 0),
+    liveCount: Number(raw.live_count ?? 0),
+    members: membersRaw.map((m) => mapChatMember(m as Record<string, unknown>)),
+    unreadCount: Math.max(0, Number(raw.unread_count ?? 0)),
+    lastMessageAt: String(raw.last_message_at ?? ''),
+    lastMessagePreview: String(raw.last_message_preview ?? ''),
+  };
+}
+
+export function mapChatMessage(raw: Record<string, unknown>): ChatMessage {
+  return {
+    id: Number(raw.id ?? 0),
+    roomId: String(raw.room_id ?? ''),
+    seq: Number(raw.seq ?? 0),
+    senderId: String(raw.sender_id ?? ''),
+    senderUsername: String(raw.sender_username ?? ''),
+    senderDisplayName: (raw.sender_display_name as string | null) ?? null,
+    body: String(raw.body ?? ''),
+    track: jsonToTrack(raw.track),
+    createdAt: String(raw.created_at ?? new Date().toISOString()),
+  };
+}
+
+export async function listChatRooms(): Promise<ChatRoom[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase.rpc('list_chat_rooms');
+  if (error) throw new Error(mapAuthError(error));
+  if (!Array.isArray(data)) return [];
+  return data.map((r) => mapChatRoom(r as Record<string, unknown>));
+}
+
+export async function openOrCreateDm(friendId: string): Promise<string> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('open_or_create_dm', { p_friend_id: friendId });
+  if (error || !data) throw new Error(mapAuthError(error));
+  return String(data);
+}
+
+export async function createChatGroup(params: {
+  name: string;
+  subtitle?: string;
+  memberIds: string[];
+}): Promise<string> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('create_chat_group', {
+    p_name: params.name.trim(),
+    p_subtitle: (params.subtitle ?? '').trim(),
+    p_member_ids: params.memberIds,
+  });
+  if (error || !data) throw new Error(mapAuthError(error));
+  return String(data);
+}
+
+export async function addChatGroupMembers(roomId: string, memberIds: string[]): Promise<number> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('add_chat_group_members', {
+    p_room_id: roomId,
+    p_member_ids: memberIds,
+  });
+  if (error) throw new Error(mapAuthError(error));
+  return Number(data ?? 0);
+}
+
+export async function updateChatGroup(roomId: string, name: string, subtitle: string): Promise<boolean> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('update_chat_group', {
+    p_room_id: roomId,
+    p_name: name.trim(),
+    p_subtitle: subtitle.trim(),
+  });
+  if (error) throw new Error(mapAuthError(error));
+  return Boolean(data);
+}
+
+export async function leaveChatGroup(roomId: string): Promise<boolean> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('leave_chat_group', { p_room_id: roomId });
+  if (error) throw new Error(mapAuthError(error));
+  return Boolean(data);
+}
+
+export async function getChatMessages(params: {
+  roomId: string;
+  beforeId?: number;
+  afterId?: number;
+  limit?: number;
+}): Promise<ChatMessage[]> {
+  if (!supabase) return [];
+  const args: Record<string, unknown> = {
+    p_room_id: params.roomId,
+    p_limit: params.limit ?? 40,
+  };
+  if (params.beforeId !== undefined) args.p_before_id = params.beforeId;
+  if (params.afterId !== undefined) args.p_after_id = params.afterId;
+  const { data, error } = await supabase.rpc('get_chat_messages', args);
+  if (error) throw new Error(mapAuthError(error));
+  if (!Array.isArray(data)) return [];
+  return data
+    .map((m) => mapChatMessage(m as Record<string, unknown>))
+    .sort((a, b) => a.id - b.id);
+}
+
+export async function sendChatMessage(params: {
+  roomId: string;
+  body: string;
+  track?: TrackSummary | null;
+}): Promise<ChatMessage> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('send_chat_message', {
+    p_room_id: params.roomId,
+    p_body: params.body.trim(),
+    p_track: trackToJson(params.track),
+  });
+  if (error || !data) throw new Error(mapAuthError(error));
+  return mapChatMessage(data as Record<string, unknown>);
+}
+
+// ── Feed Posts ───────────────────────────────────────────────────────────────
+
+function mapFeedPostComment(raw: Record<string, unknown>): FeedPostComment {
+  return {
+    id: Number(raw.id ?? 0),
+    authorId: String(raw.author_id ?? ''),
+    authorUsername: String(raw.author_username ?? ''),
+    authorDisplayName: (raw.author_display_name as string | null) ?? null,
+    body: String(raw.body ?? ''),
+    createdAt: String(raw.created_at ?? new Date().toISOString()),
+  };
+}
+
+function mapFeedPostReaction(raw: Record<string, unknown>): FeedReactionSummary {
+  return {
+    emoji: String(raw.emoji ?? '🔥') as VibeEmoji,
+    count: Number(raw.count ?? 0),
+    reactedByMe: Boolean(raw.reacted_by_me),
+    senders: Array.isArray(raw.senders) ? raw.senders.map((s) => String(s)) : [],
+  };
+}
+
+function mapFeedPost(raw: Record<string, unknown>): FeedPost {
+  const rx = Array.isArray(raw.reactions) ? raw.reactions : [];
+  const comments = Array.isArray(raw.recent_comments) ? raw.recent_comments : [];
+  return {
+    id: String(raw.id ?? ''),
+    authorId: String(raw.author_id ?? ''),
+    authorUsername: String(raw.author_username ?? ''),
+    authorDisplayName: (raw.author_display_name as string | null) ?? null,
+    groupId: (raw.group_id as string | null) ?? null,
+    groupName: (raw.group_name as string | null) ?? null,
+    caption: String(raw.caption ?? ''),
+    track: jsonToTrack(raw.track),
+    createdAt: String(raw.created_at ?? new Date().toISOString()),
+    reactions: rx.map((r) => mapFeedPostReaction(r as Record<string, unknown>)),
+    commentCount: Number(raw.comment_count ?? comments.length ?? 0),
+    recentComments: comments.map((c) => mapFeedPostComment(c as Record<string, unknown>)),
+  };
+}
+
+export async function listFeedPosts(params?: {
+  groupId?: string | null;
+  before?: string | null;
+  limit?: number;
+}): Promise<FeedPost[]> {
+  if (!supabase) return [];
+  const args: Record<string, unknown> = { p_limit: params?.limit ?? 30 };
+  if (params?.groupId) args.p_group_id = params.groupId;
+  if (params?.before) args.p_before = params.before;
+  const { data, error } = await supabase.rpc('list_feed_posts', args);
+  if (error) throw new Error(mapAuthError(error));
+  if (!Array.isArray(data)) return [];
+  return data.map((p) => mapFeedPost(p as Record<string, unknown>));
+}
+
+export async function createFeedPost(params: {
+  caption: string;
+  track: TrackSummary;
+  groupId?: string | null;
+}): Promise<FeedPost> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('create_feed_post', {
+    p_caption: params.caption.trim(),
+    p_track: trackToJson(params.track),
+    p_group_id: params.groupId || null,
+  });
+  if (error || !data) throw new Error(mapAuthError(error));
+  return mapFeedPost(data as Record<string, unknown>);
+}
+
+export async function toggleFeedPostReaction(postId: string, emoji: VibeEmoji): Promise<string> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('toggle_feed_post_reaction', {
+    p_post_id: postId,
+    p_emoji: emoji,
+  });
+  if (error) throw new Error(mapAuthError(error));
+  return String(data ?? '');
+}
+
+export async function addFeedPostComment(postId: string, body: string): Promise<FeedPostComment> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('add_feed_post_comment', {
+    p_post_id: postId,
+    p_body: body.trim(),
+  });
+  if (error || !data) throw new Error(mapAuthError(error));
+  return mapFeedPostComment(data as Record<string, unknown>);
+}
+
+export async function getFeedPostComments(postId: string): Promise<FeedPostComment[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase.rpc('get_feed_post_comments', { p_post_id: postId });
+  if (error) throw new Error(mapAuthError(error));
+  if (!Array.isArray(data)) return [];
+  return data.map((c) => mapFeedPostComment(c as Record<string, unknown>));
+}
+
+export async function deleteFeedPost(postId: string): Promise<boolean> {
+  if (!supabase) throw new Error('Server not configured.');
+  const { data, error } = await supabase.rpc('delete_feed_post', { p_post_id: postId });
+  if (error) throw new Error(mapAuthError(error));
+  return Boolean(data);
+}
+
+// ── Feedback ─────────────────────────────────────────────────────────────────
+
+function mapFeedbackEntry(raw: Record<string, unknown>): FeedbackEntry {
+  return {
+    id: Number(raw.id ?? 0),
+    category: (String(raw.category ?? 'idea') as FeedbackCategory),
+    rating: raw.rating != null ? Number(raw.rating) : null,
+    message: String(raw.message ?? ''),
+    status: (String(raw.status ?? 'new') as FeedbackStatus),
+    githubIssueUrl: (raw.github_issue_url as string | null) ?? null,
+    createdAt: String(raw.created_at ?? new Date().toISOString()),
+  };
+}
+
+export async function submitFeedback(params: {
+  category: FeedbackCategory;
+  message: string;
+  rating: number | null;
+  metadata?: Record<string, unknown>;
+}): Promise<FeedbackEntry> {
+  if (!supabase) throw new Error('Server not configured.');
+  const trimmed = params.message.trim();
+  const meta = {
+    user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+    viewport: typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : '',
+    ...(params.metadata ?? {}),
+  };
+
+  // Try Edge Function first (creates GitHub issue if configured on backend)
+  try {
+    const { data, error } = await supabase.functions.invoke('submit-feedback', {
+      body: {
+        category: params.category,
+        message: trimmed,
+        rating: params.rating,
+        platform: 'web',
+        app_version: APP_VERSION,
+        metadata: meta,
+      },
+    });
+    if (!error && data && typeof data === 'object') {
+      const payload = (data as { feedback?: unknown }).feedback ?? data;
+      return mapFeedbackEntry(payload as Record<string, unknown>);
+    }
+    if (error) {
+      // Log quietly and fall back to RPC
+      await extractFunctionError(error);
+    }
+  } catch {
+    // Fall through to RPC fallback
+  }
+
+  const { data: rpcData, error: rpcErr } = await supabase.rpc('submit_user_feedback', {
+    p_category: params.category,
+    p_message: trimmed,
+    p_rating: params.rating,
+    p_platform: 'web',
+    p_app_version: APP_VERSION,
+    p_metadata: meta,
+  });
+  if (rpcErr || !rpcData) throw new Error(mapAuthError(rpcErr));
+  return mapFeedbackEntry(rpcData as Record<string, unknown>);
+}
+
+export async function listMyFeedback(): Promise<FeedbackEntry[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase.rpc('list_my_feedback');
+  if (error) throw new Error(mapAuthError(error));
+  if (!Array.isArray(data)) return [];
+  return data.map((f) => mapFeedbackEntry(f as Record<string, unknown>));
+}
+
+// ── GitHub Release Update Checker ────────────────────────────────────────────
+
+interface ParsedVersion {
+  nums: number[];
+  pre: string;
+}
+
+function parseVersion(v: string): ParsedVersion {
+  const cleaned = v.trim().replace(/^v/i, '');
+  const [core, ...rest] = cleaned.split('-');
+  const nums = core.split('.').map((n) => parseInt(n, 10) || 0);
+  return { nums, pre: rest.join('-').toLowerCase() };
+}
+
+/** Returns >0 if `a` is newer than `b`, <0 if older, 0 if equal. */
+export function compareVersions(a: string, b: string): number {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  const len = Math.max(pa.nums.length, pb.nums.length);
+  for (let i = 0; i < len; i++) {
+    const da = pa.nums[i] ?? 0;
+    const db = pb.nums[i] ?? 0;
+    if (da !== db) return da - db;
+  }
+  if (!pa.pre && pb.pre) return 1;
+  if (pa.pre && !pb.pre) return -1;
+  if (pa.pre === pb.pre) return 0;
+  return pa.pre.localeCompare(pb.pre, undefined, { numeric: true });
+}
+
+function extractSha256(body: string, assets: Array<{ name?: string; digest?: string }>): string | null {
+  for (const asset of assets) {
+    if (typeof asset.digest === 'string' && asset.digest.startsWith('sha256:')) {
+      return asset.digest.slice('sha256:'.length);
+    }
+  }
+  const match = body.match(/(?:sha-?256[:\s`]+)([a-f0-9]{64})/i);
+  return match?.[1] ?? null;
+}
+
+export async function checkForLatestRelease(): Promise<{
+  status: 'up_to_date' | 'update_available' | 'no_releases' | 'error';
+  release: AppReleaseInfo | null;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (res.status === 404) {
+      return { status: 'no_releases', release: null };
+    }
+    if (!res.ok) {
+      return { status: 'error', release: null, error: `GitHub API returned ${res.status}` };
+    }
+    const json = await res.json() as {
+      tag_name?: string;
+      name?: string;
+      body?: string;
+      html_url?: string;
+      published_at?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string; digest?: string }>;
+    };
+    const tag = String(json.tag_name ?? '').trim();
+    const version = tag.replace(/^v/i, '');
+    const assets = Array.isArray(json.assets) ? json.assets : [];
+    const apkAsset = assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk'));
+    const body = String(json.body ?? '');
+
+    const release: AppReleaseInfo = {
+      tagName: tag || `v${APP_VERSION}`,
+      version: version || APP_VERSION,
+      name: String(json.name || tag || 'Latest release'),
+      body,
+      htmlUrl: String(json.html_url || `https://github.com/${GITHUB_REPO}/releases`),
+      publishedAt: json.published_at ?? null,
+      apkUrl: apkAsset?.browser_download_url ?? null,
+      apkName: apkAsset?.name ?? null,
+      sha256: extractSha256(body, assets),
+    };
+
+    const isNewer = compareVersions(release.version, APP_VERSION) > 0;
+    return {
+      status: isNewer ? 'update_available' : 'up_to_date',
+      release,
+    };
+  } catch {
+    return { status: 'error', release: null, error: 'Offline or unable to reach GitHub.' };
+  }
+}
+
+export async function reloadLatestWebBuild(): Promise<void> {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch {
+    // ignore cache clear failures
+  }
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.update().catch(() => {})));
+    }
+  } catch {
+    // ignore SW errors
+  }
+  const url = new URL(window.location.href);
+  url.searchParams.set('_r', String(Date.now()));
+  window.location.replace(url.toString());
+}
+
+export function formatShortRelativeTime(iso: string, nowMs = Date.now()): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const diff = Math.max(0, nowMs - ts);
+  const mins = Math.floor(diff / 60_000);
+  const hours = Math.floor(diff / 3_600_000);
+  const days = Math.floor(diff / 86_400_000);
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m`;
+  if (hours < 24) return `${hours}h`;
+  if (days < 7) return `${days}d`;
+  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+export function formatDateDivider(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (sameDay(d, now)) return 'TODAY';
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(d, yesterday)) return 'YESTERDAY';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
+}

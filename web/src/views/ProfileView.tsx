@@ -4,24 +4,35 @@ import {
   ArrowLeft,
   ExternalLink,
   EyeOff,
+  Loader2,
+  MessageCircle,
   MoreVertical,
+  Music,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Share2,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import { CoverPlayButton, TrackFeedCard } from '../components/Shared';
+import { EmbeddedTrackCard, TrackPickerModal } from '../components/SocialShared';
 import {
+  AnthemTrack,
   buildOpenUrl,
   formatListeningTime,
   formatRelativeListenTime,
   PLATFORMS,
   StreamingPlatformId,
+  TrackSummary,
   UserProfile,
   UserProfileDetail,
 } from '../types';
 import { PreviewState } from '../lib/previewPlayer';
+import { trackDedupeKey } from '../lib/socialApi';
 
 interface ProfileViewProps {
   detail: UserProfileDetail;
@@ -36,12 +47,24 @@ interface ProfileViewProps {
   onOpenAuth?: () => void;
   onRefresh?: () => void;
   onReactivateVisibility?: () => Promise<void>;
-  onTogglePreview: (key: string, track: UserProfileDetail['recentListens'][number]['track']) => void;
+  onTogglePreview: (key: string, track: TrackSummary) => void;
+  onMessageFriend?: () => void;
+  onSendToChat?: (track: TrackSummary) => void;
+  onPostToFeed?: (track: TrackSummary) => void;
+  onSaveCustomization?: (params: {
+    displayName: string | null;
+    bio: string;
+    vibeTag: string;
+    anthemTrack: AnthemTrack | null;
+    favoriteTracks: TrackSummary[];
+  }) => Promise<void>;
   onRemoveFriend?: () => Promise<void>;
   onBlockUser?: () => Promise<void>;
   onPublishManual?: (title: string, artist: string) => Promise<void>;
   onNotify: (text: string, isError?: boolean) => void;
 }
+
+const VIBE_SUGGESTIONS = ['late night', 'vinyl mode', 'focus flow', 'roadtrip', 'discovery', 'lo-fi calm'];
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   detail,
@@ -57,6 +80,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onRefresh,
   onReactivateVisibility,
   onTogglePreview,
+  onMessageFriend,
+  onSendToChat,
+  onPostToFeed,
+  onSaveCustomization,
   onRemoveFriend,
   onBlockUser,
   onPublishManual,
@@ -71,9 +98,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [pubArtist, setPubArtist] = useState('');
   const [pubBusy, setPubBusy] = useState(false);
 
+  // Customize modal state
+  const [showCustomize, setShowCustomize] = useState(false);
+  const [custName, setCustName] = useState('');
+  const [custBio, setCustBio] = useState('');
+  const [custVibe, setCustVibe] = useState('');
+  const [custAnthem, setCustAnthem] = useState<AnthemTrack | null>(null);
+  const [custAnthemNote, setCustAnthemNote] = useState('');
+  const [custFavorites, setCustFavorites] = useState<TrackSummary[]>([]);
+  const [custSaving, setCustSaving] = useState(false);
+  const [pickerMode, setPickerMode] = useState<'anthem' | 'favorite' | null>(null);
+
   const ghostUntil = currentUser?.ghostUntilEpochMs ?? null;
   const ghostActive = Boolean(isOwnProfile && isSignedIn && ghostUntil && ghostUntil > nowMs);
   const isInvisible = Boolean(isOwnProfile && isSignedIn && currentUser && (!currentUser.sharing || ghostActive));
+
+  const profileBio = detail.profile.bio ?? (isOwnProfile ? currentUser?.bio : '') ?? '';
+  const profileVibe = detail.profile.vibeTag ?? (isOwnProfile ? currentUser?.vibeTag : '') ?? '';
+  const profileAnthem = detail.profile.anthemTrack ?? (isOwnProfile ? currentUser?.anthemTrack : null) ?? null;
+  const profileFavorites = (detail.profile.favoriteTracks ?? (isOwnProfile ? currentUser?.favoriteTracks : []) ?? []).slice(0, 4);
+
+  const archiveTracks = useMemo(
+    () => detail.recentListens.map((l) => l.track),
+    [detail.recentListens],
+  );
 
   const stats = detail.stats;
   const maxArtist = Math.max(1, ...detail.topArtistsThisWeek.map((a) => a.plays));
@@ -112,6 +160,43 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       );
     });
   }, [detail.recentListens, historyFilter]);
+
+  const openCustomizeModal = () => {
+    setCustName(detail.profile.displayName ?? currentUser?.displayName ?? '');
+    setCustBio(profileBio);
+    setCustVibe(profileVibe);
+    setCustAnthem(profileAnthem);
+    setCustAnthemNote(profileAnthem?.note ?? '');
+    setCustFavorites(profileFavorites);
+    setPickerMode(null);
+    setShowCustomize(true);
+  };
+
+  const handleSaveCustomize = async () => {
+    if (!onSaveCustomization || custSaving) return;
+    setCustSaving(true);
+    try {
+      await onSaveCustomization({
+        displayName: custName.trim() || null,
+        bio: custBio.trim(),
+        vibeTag: custVibe.trim(),
+        anthemTrack: custAnthem
+          ? { ...custAnthem, note: custAnthemNote.trim() || null }
+          : null,
+        favoriteTracks: custFavorites.slice(0, 4),
+      });
+      setShowCustomize(false);
+    } catch (err) {
+      onNotify(String((err as Error)?.message ?? err), true);
+    } finally {
+      setCustSaving(false);
+    }
+  };
+
+  const selectedFavKeys = useMemo(
+    () => new Set(custFavorites.map((t) => trackDedupeKey(t))),
+    [custFavorites],
+  );
 
   async function shareProfile() {
     const np = detail.nowPlaying;
@@ -161,6 +246,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
         <div className="top-actions">
+          {!isOwnProfile && detail.isFriend && onMessageFriend && (
+            <button
+              type="button"
+              className="btn btn-sage-soft btn-sm"
+              onClick={onMessageFriend}
+            >
+              <MessageCircle size={13} />
+              Message
+            </button>
+          )}
+          {isOwnProfile && isSignedIn && onSaveCustomization && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={openCustomizeModal}
+            >
+              <SlidersHorizontal size={13} />
+              Customize
+            </button>
+          )}
           {(!isOwnProfile || isSignedIn) && (
             <button type="button" className="icon-btn bordered" onClick={shareProfile} aria-label="Share profile">
               <Share2 size={15} />
@@ -215,7 +320,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               ).toUpperCase()}
             </div>
             <div className="col flex-1" style={{ gap: 3 }}>
-              <div className="row" style={{ gap: 8 }}>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 19, fontWeight: 500, letterSpacing: '-0.02em' }} className="truncate">
                   {isOwnProfile && !isSignedIn
                     ? 'Your listening'
@@ -230,6 +335,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   ? `ON THIS DEVICE · ${detail.profile.historyDays}D ARCHIVE`
                   : `@${detail.profile.username} · ${detail.profile.historyDays}D ARCHIVE`}
               </span>
+              {(profileVibe || profileBio) && (
+                <div className="col" style={{ gap: 6, marginTop: 6 }}>
+                  {profileVibe && (
+                    <div>
+                      <span className="badge accent">
+                        <Sparkles size={10} />
+                        {profileVibe}
+                      </span>
+                    </div>
+                  )}
+                  {profileBio && (
+                    <p className="profile-bio">{profileBio}</p>
+                  )}
+                </div>
+              )}
             </div>
             {isOwnProfile && !isSignedIn && onOpenAuth && (
               <button type="button" className="btn btn-sage-soft btn-sm" onClick={onOpenAuth}>
@@ -273,6 +393,48 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           ) : null}
         </div>
 
+        {/* Pinned Anthem Card */}
+        {profileAnthem && (
+          <section className="setting-group">
+            <div className="setting-group-header">
+              <span className="setting-group-title" style={{ color: 'var(--primary)' }}>ANTHEM</span>
+              {isOwnProfile && isSignedIn && onSaveCustomization && (
+                <button
+                  type="button"
+                  className="mono-label tertiary"
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+                  onClick={openCustomizeModal}
+                >
+                  EDIT
+                </button>
+              )}
+            </div>
+            <EmbeddedTrackCard
+              track={profileAnthem}
+              note={profileAnthem.note}
+              previewKey={`anthem_${detail.profile.id}`}
+              previewState={previewState}
+              preferredPlatform={preferredPlatform}
+              onTogglePreview={onTogglePreview}
+              tone="sage"
+              rightAction={
+                onSendToChat && isSignedIn ? (
+                  <button
+                    type="button"
+                    className="icon-btn sm"
+                    style={{ color: 'var(--primary)' }}
+                    aria-label="Send anthem to chat"
+                    title="Send to chat"
+                    onClick={() => onSendToChat(profileAnthem)}
+                  >
+                    <Send size={13} />
+                  </button>
+                ) : undefined
+              }
+            />
+          </section>
+        )}
+
         {/* Live Presence Card when visible and playing */}
         {!isInvisible && detail.nowPlaying && (
           <TrackFeedCard
@@ -283,7 +445,56 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             nowMs={nowMs}
             isOwnCard={isOwnProfile}
             onTogglePreview={() => onTogglePreview(`profile_np_${detail.profile.id}`, detail.nowPlaying!.track)}
+            onSendToChat={onSendToChat && isSignedIn ? () => onSendToChat(detail.nowPlaying!.track) : undefined}
+            onPostToFeed={onPostToFeed && isSignedIn ? () => onPostToFeed(detail.nowPlaying!.track) : undefined}
           />
+        )}
+
+        {/* Favorite Tracks Showcase (up to 4 tracks) */}
+        {profileFavorites.length > 0 && (
+          <section className="setting-group">
+            <div className="setting-group-header">
+              <span className="setting-group-title">FAVORITES</span>
+              <span className="mono-label tertiary" style={{ fontSize: 10 }}>
+                {profileFavorites.length}/4
+              </span>
+            </div>
+            <div className="favorites-grid">
+              {profileFavorites.map((fav, idx) => {
+                const key = `fav_${detail.profile.id}_${idx}_${trackDedupeKey(fav)}`;
+                const isCurrent = previewState.activeTrackKey === key;
+                return (
+                  <div key={key} className="favorite-tile">
+                    <div className="row" style={{ gap: 10 }}>
+                      <CoverPlayButton
+                        size="md"
+                        url={fav.coverUrl}
+                        alt={fav.title}
+                        isPlaying={isCurrent && previewState.isPlaying}
+                        isLoading={isCurrent && previewState.isLoading}
+                        progress={isCurrent ? previewState.progress : 0}
+                        onClick={() => onTogglePreview(key, fav)}
+                      />
+                      <div className="col flex-1" style={{ gap: 1 }}>
+                        <span className="small bold truncate">{fav.title}</span>
+                        <span className="tiny muted truncate">{fav.artist}</span>
+                      </div>
+                      <a
+                        href={buildOpenUrl(preferredPlatform, fav)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="icon-btn sm"
+                        style={{ color: 'var(--text-tertiary)' }}
+                        aria-label={`Open in ${PLATFORMS[preferredPlatform].displayName}`}
+                      >
+                        <ExternalLink size={13} />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         )}
 
         {sharedTaste && (
@@ -336,7 +547,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
         {section === 'stats' ? (
           <>
-            {/* 3-Column Compact Metrics Grid (exact onda_profil) */}
+            {/* 3-Column Compact Metrics Grid */}
             <div className="stats-grid-3">
               <div className="stat-tile">
                 <span className="mono-label tertiary" style={{ fontSize: 9.5 }}>LISTENS</span>
@@ -451,16 +662,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             <span className="tiny muted truncate">{t.track.artist}</span>
                           </div>
                         </div>
-                        <a
-                          href={buildOpenUrl(preferredPlatform, t.track)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="icon-btn sm"
-                          style={{ color: 'var(--text-tertiary)' }}
-                          aria-label={`Open in ${PLATFORMS[preferredPlatform].displayName}`}
-                        >
-                          <ExternalLink size={14} />
-                        </a>
+                        <div className="row" style={{ gap: 2, flexShrink: 0 }}>
+                          {isSignedIn && onSendToChat && (
+                            <button
+                              type="button"
+                              className="icon-btn sm"
+                              style={{ color: 'var(--text-tertiary)' }}
+                              aria-label="Send to chat"
+                              title="Send to chat"
+                              onClick={() => onSendToChat(t.track)}
+                            >
+                              <Send size={13} />
+                            </button>
+                          )}
+                          <a
+                            href={buildOpenUrl(preferredPlatform, t.track)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="icon-btn sm"
+                            style={{ color: 'var(--text-tertiary)' }}
+                            aria-label={`Open in ${PLATFORMS[preferredPlatform].displayName}`}
+                          >
+                            <ExternalLink size={14} />
+                          </a>
+                        </div>
                       </div>
                     );
                   })}
@@ -528,16 +753,42 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           </span>
                         </div>
                       </div>
-                      <a
-                        href={buildOpenUrl(preferredPlatform, item.track)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="icon-btn sm"
-                        style={{ color: 'var(--text-tertiary)' }}
-                        aria-label={`Open in ${PLATFORMS[preferredPlatform].displayName}`}
-                      >
-                        <ExternalLink size={14} />
-                      </a>
+                      <div className="row" style={{ gap: 1, flexShrink: 0 }}>
+                        {isSignedIn && onPostToFeed && (
+                          <button
+                            type="button"
+                            className="icon-btn sm"
+                            style={{ color: 'var(--text-tertiary)' }}
+                            title="Post to feed"
+                            aria-label="Post to feed"
+                            onClick={() => onPostToFeed(item.track)}
+                          >
+                            <Share2 size={13} />
+                          </button>
+                        )}
+                        {isSignedIn && onSendToChat && (
+                          <button
+                            type="button"
+                            className="icon-btn sm"
+                            style={{ color: 'var(--text-tertiary)' }}
+                            title="Send to chat"
+                            aria-label="Send to chat"
+                            onClick={() => onSendToChat(item.track)}
+                          >
+                            <Send size={13} />
+                          </button>
+                        )}
+                        <a
+                          href={buildOpenUrl(preferredPlatform, item.track)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="icon-btn sm"
+                          style={{ color: 'var(--text-tertiary)' }}
+                          aria-label={`Open in ${PLATFORMS[preferredPlatform].displayName}`}
+                        >
+                          <ExternalLink size={14} />
+                        </a>
+                      </div>
                     </div>
                   );
                 })}
@@ -546,6 +797,236 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </>
         )}
       </main>
+
+      {/* Customize Profile Modal */}
+      {showCustomize && (
+        <div className="modal-backdrop" onClick={() => setShowCustomize(false)}>
+          <div
+            className="modal-card modal-tall"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Customize profile"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="row-between">
+              <div className="col" style={{ gap: 2 }}>
+                <span className="mono-label tertiary">IDENTITY & TASTE</span>
+                <h3 className="modal-title">Customize profile</h3>
+              </div>
+              <button type="button" className="icon-btn surface" aria-label="Close" onClick={() => setShowCustomize(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="picker-scroll" style={{ gap: 14 }}>
+              <div>
+                <label className="label-txt" htmlFor="cust-name">Display name</label>
+                <input
+                  id="cust-name"
+                  className="input"
+                  maxLength={40}
+                  value={custName}
+                  onChange={(e) => setCustName(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className="label-txt" htmlFor="cust-bio">Bio</label>
+                <textarea
+                  id="cust-bio"
+                  className="input"
+                  style={{ minHeight: 72, resize: 'vertical', lineHeight: 1.4 }}
+                  maxLength={160}
+                  placeholder="A short line about your sound..."
+                  value={custBio}
+                  onChange={(e) => setCustBio(e.target.value)}
+                />
+                <div className="mono-meta tertiary" style={{ textAlign: 'right', fontSize: 10, marginTop: 3 }}>
+                  {custBio.length}/160
+                </div>
+              </div>
+
+              <div className="col" style={{ gap: 7 }}>
+                <label className="label-txt" htmlFor="cust-vibe" style={{ marginBottom: 0 }}>Vibe tag</label>
+                <input
+                  id="cust-vibe"
+                  className="input"
+                  maxLength={32}
+                  placeholder="e.g. late night, vinyl mode"
+                  value={custVibe}
+                  onChange={(e) => setCustVibe(e.target.value)}
+                />
+                <div className="chip-row">
+                  {VIBE_SUGGESTIONS.map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      className={`chip ${custVibe.toLowerCase() === v ? 'selected' : ''}`}
+                      style={{ padding: '4px 10px', fontSize: 11.5 }}
+                      onClick={() => setCustVibe(custVibe.toLowerCase() === v ? '' : v)}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="col" style={{ gap: 8 }}>
+                <div className="row-between">
+                  <span className="label-txt" style={{ marginBottom: 0 }}>Pinned Anthem</span>
+                  {custAnthem && (
+                    <button
+                      type="button"
+                      className="mono-label"
+                      style={{ color: 'var(--error)', background: 'none', border: 'none', cursor: 'pointer' }}
+                      onClick={() => { setCustAnthem(null); setCustAnthemNote(''); }}
+                    >
+                      CLEAR
+                    </button>
+                  )}
+                </div>
+                {custAnthem ? (
+                  <div className="col" style={{ gap: 8 }}>
+                    <div className="embedded-track sage compact">
+                      <div className="row" style={{ gap: 10 }}>
+                        {custAnthem.coverUrl ? (
+                          <img src={custAnthem.coverUrl} alt={custAnthem.title} className="cover sm" />
+                        ) : (
+                          <div className="cover sm"><Music size={15} color="#5C616B" /></div>
+                        )}
+                        <div className="col flex-1" style={{ gap: 1 }}>
+                          <span className="small bold truncate">{custAnthem.title}</span>
+                          <span className="tiny muted truncate">{custAnthem.artist}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setPickerMode('anthem')}
+                        >
+                          Change
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      className="input"
+                      maxLength={80}
+                      placeholder="Short note on why this is your anthem (optional)"
+                      value={custAnthemNote}
+                      onChange={(e) => setCustAnthemNote(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-full"
+                    onClick={() => setPickerMode('anthem')}
+                  >
+                    <Music size={14} />
+                    Pick Anthem from Archive
+                  </button>
+                )}
+              </div>
+
+              <div className="col" style={{ gap: 8 }}>
+                <div className="row-between">
+                  <span className="label-txt" style={{ marginBottom: 0 }}>
+                    Favorite Tracks ({custFavorites.length}/4)
+                  </span>
+                  {custFavorites.length < 4 && (
+                    <button
+                      type="button"
+                      className="mono-label"
+                      style={{ color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer' }}
+                      onClick={() => setPickerMode('favorite')}
+                    >
+                      + ADD
+                    </button>
+                  )}
+                </div>
+
+                {custFavorites.length === 0 ? (
+                  <div className="tiny muted">Pin up to 4 tracks to showcase on your profile.</div>
+                ) : (
+                  <div className="col" style={{ gap: 6 }}>
+                    {custFavorites.map((fav, idx) => (
+                      <div key={`${trackDedupeKey(fav)}_${idx}`} className="embedded-track elevated compact">
+                        <div className="row" style={{ gap: 10 }}>
+                          {fav.coverUrl ? (
+                            <img src={fav.coverUrl} alt={fav.title} className="cover sm" />
+                          ) : (
+                            <div className="cover sm"><Music size={14} color="#5C616B" /></div>
+                          )}
+                          <div className="col flex-1" style={{ gap: 1 }}>
+                            <span className="small bold truncate">{fav.title}</span>
+                            <span className="tiny muted truncate">{fav.artist}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="icon-btn sm"
+                            style={{ color: 'var(--error)' }}
+                            aria-label={`Remove ${fav.title}`}
+                            onClick={() =>
+                              setCustFavorites((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn btn-ghost" onClick={() => setShowCustomize(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={custSaving}
+                onClick={handleSaveCustomize}
+              >
+                {custSaving && <Loader2 size={14} className="spin" />}
+                Save profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pickerMode && (
+        <TrackPickerModal
+          title={pickerMode === 'anthem' ? 'Pick your Anthem' : 'Add Favorite Track'}
+          subtitle={
+            pickerMode === 'anthem'
+              ? 'Featured at the top of your profile.'
+              : `Choose up to 4 tracks (${custFavorites.length}/4 selected).`
+          }
+          archiveTracks={archiveTracks}
+          favoriteTracks={custFavorites}
+          nowPlayingTrack={detail.nowPlaying?.track ?? null}
+          selectedKeys={pickerMode === 'favorite' ? selectedFavKeys : undefined}
+          onSelect={(track) => {
+            if (pickerMode === 'anthem') {
+              setCustAnthem(track);
+            } else {
+              const k = trackDedupeKey(track);
+              setCustFavorites((prev) => {
+                if (prev.some((t) => trackDedupeKey(t) === k)) {
+                  return prev.filter((t) => trackDedupeKey(t) !== k);
+                }
+                if (prev.length >= 4) return prev;
+                return [...prev, track];
+              });
+            }
+            setPickerMode(null);
+          }}
+          onClose={() => setPickerMode(null)}
+        />
+      )}
 
       {confirmAction && (
         <div className="modal-backdrop" onClick={() => setConfirmAction(null)}>

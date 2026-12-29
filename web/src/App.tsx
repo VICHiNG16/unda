@@ -1,8 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Home, Loader2, Settings, User, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Eye, EyeOff, Home, Loader2, MessageCircle, Settings, User, Users } from 'lucide-react';
 import { BrandLogo, FloatingMiniPlayer } from './components/Shared';
+import { ShareTrackModal } from './components/SocialShared';
 import {
+  ChatRoom,
   FeedItem,
+  FeedPost,
   FeedReactionSummary,
   FriendRequestItem,
   FriendSummary,
@@ -16,15 +19,33 @@ import {
 } from './types';
 import { enrichFeedItem } from './lib/feedStatus';
 import { previewPlayer, PreviewState } from './lib/previewPlayer';
-import { INITIAL_URL_INFO, isSupabaseConfigured, mapAuthError, supabase } from './lib/supabase';
+import {
+  jsonToAnthem,
+  jsonToTrackList,
+  listChatRooms,
+  listFeedPosts,
+  lookupPublicArtwork,
+  openOrCreateDm,
+  sendChatMessage,
+  updateProfileCustomization,
+} from './lib/socialApi';
+import {
+  extractFunctionError,
+  INITIAL_URL_INFO,
+  isSupabaseConfigured,
+  mapAuthError,
+  supabase,
+} from './lib/supabase';
 import { AuthView } from './views/AuthView';
+import { ChatView } from './views/ChatView';
 import { FeedView } from './views/FeedView';
 import { FriendsView } from './views/FriendsView';
 import { InviteLandingView } from './views/InviteLandingView';
 import { ProfileView } from './views/ProfileView';
 import { SettingsView } from './views/SettingsView';
 
-type TabRoute = 'feed' | 'friends' | 'profile' | 'settings';
+type TabRoute = 'feed' | 'chat' | 'friends' | 'profile' | 'settings';
+const NAV_TABS: readonly TabRoute[] = ['feed', 'chat', 'friends', 'profile', 'settings'];
 
 function buildWebBaseUrl(): string {
   const cleanPath = window.location.pathname
@@ -119,30 +140,6 @@ function writeLocalListens(items: ListenHistoryItem[]) {
     localStorage.setItem(LOCAL_LISTENS_KEY, JSON.stringify(items.slice(0, 500)));
   } catch {
     // ignore storage quota errors
-  }
-}
-
-async function lookupPublicArtwork(artist: string, title: string): Promise<Partial<TrackSummary>> {
-  const term = `${artist} ${title}`.trim();
-  if (!term) return {};
-  try {
-    const res = await fetch(
-      `https://itunes.apple.com/search?entity=song&limit=1&term=${encodeURIComponent(term)}`,
-    );
-    if (!res.ok) return {};
-    const json = await res.json();
-    const hit = json?.results?.[0];
-    if (!hit) return {};
-    const art100 = typeof hit.artworkUrl100 === 'string' ? hit.artworkUrl100 : null;
-    return {
-      album: typeof hit.collectionName === 'string' ? hit.collectionName : null,
-      coverUrl: art100 ? art100.replace(/100x100bb/i, '300x300bb') : null,
-      itunesId: typeof hit.trackId === 'number' ? hit.trackId : null,
-      itunesTrackUrl: typeof hit.trackViewUrl === 'string' ? hit.trackViewUrl : null,
-      durationMs: typeof hit.trackTimeMillis === 'number' ? hit.trackTimeMillis : null,
-    };
-  } catch {
-    return {};
   }
 }
 
@@ -283,8 +280,14 @@ export function App() {
 
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [feedItems, setFeedItems] = useState<FeedItem[]>([]);
+  const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
   const [feedLoading, setFeedLoading] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
+  const [chatRooms, setChatRooms] = useState<ChatRoom[]>([]);
+  const [chatRoomsLoading, setChatRoomsLoading] = useState(false);
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [shareToChatTrack, setShareToChatTrack] = useState<TrackSummary | null>(null);
+  const [draftPostTrack, setDraftPostTrack] = useState<TrackSummary | null>(null);
   const [friends, setFriends] = useState<FriendSummary[]>([]);
   const [requests, setRequests] = useState<FriendRequestItem[]>([]);
   const [myDetail, setMyDetail] = useState<UserProfileDetail | null>(null);
@@ -375,23 +378,45 @@ export function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  const refreshChatRooms = useCallback(async () => {
+    if (!supabase || !sessionUserId) return;
+    setChatRoomsLoading(true);
+    try {
+      const rooms = await listChatRooms();
+      setChatRooms(rooms);
+    } catch {
+      // Ignore quietly if migration is not yet live
+    } finally {
+      setChatRoomsLoading(false);
+    }
+  }, [sessionUserId]);
+
   const loadAllLive = useCallback(async (uid: string) => {
     if (!supabase) return;
     setFeedLoading(true);
     try {
       const [{ data: prof }, { data: fRows, error: fErr }, { data: reqRows }] = await Promise.all([
-        supabase.from('profiles').select('id, username, display_name, sharing, ghost_until, history_days').eq('id', uid).maybeSingle(),
+        supabase
+          .from('profiles')
+          .select('id, username, display_name, sharing, ghost_until, history_days, bio, vibe_tag, anthem_track, favorite_tracks')
+          .eq('id', uid)
+          .maybeSingle(),
         supabase.rpc('get_feed'),
         supabase.rpc('get_friend_requests'),
       ]);
       if (prof) {
+        const p = prof as Record<string, unknown>;
         setCurrentUser({
-          id: prof.id,
-          username: prof.username,
-          displayName: prof.display_name,
-          sharing: prof.sharing === 1,
-          ghostUntilEpochMs: prof.ghost_until ? Date.parse(prof.ghost_until) : null,
-          historyDays: prof.history_days ?? 30,
+          id: String(p.id),
+          username: String(p.username ?? ''),
+          displayName: (p.display_name as string | null) ?? null,
+          sharing: p.sharing === 1,
+          ghostUntilEpochMs: p.ghost_until ? Date.parse(String(p.ghost_until)) : null,
+          historyDays: Number(p.history_days ?? 30),
+          bio: typeof p.bio === 'string' ? p.bio : '',
+          vibeTag: typeof p.vibe_tag === 'string' ? p.vibe_tag : '',
+          anthemTrack: jsonToAnthem(p.anthem_track),
+          favoriteTracks: jsonToTrackList(p.favorite_tracks),
         });
       }
       if (fErr) {
@@ -440,6 +465,12 @@ export function App() {
       } else {
         setFriends([]);
       }
+
+      // Fetch social chat rooms & feed posts in parallel (non-fatal)
+      Promise.all([
+        listChatRooms().then(setChatRooms).catch(() => {}),
+        listFeedPosts({ limit: 30 }).then(setFeedPosts).catch(() => {}),
+      ]);
     } finally {
       setFeedLoading(false);
     }
@@ -495,6 +526,10 @@ export function App() {
           sharing: p.sharing === 1,
           ghostUntilEpochMs: p.ghost_until ? Date.parse(p.ghost_until) : null,
           historyDays: p.history_days ?? 30,
+          bio: typeof p.bio === 'string' ? p.bio : '',
+          vibeTag: typeof p.vibe_tag === 'string' ? p.vibe_tag : '',
+          anthemTrack: jsonToAnthem(p.anthem_track),
+          favoriteTracks: jsonToTrackList(p.favorite_tracks),
         },
         isFriend: Boolean(data.is_friend),
         nowPlaying: npRow
@@ -546,6 +581,9 @@ export function App() {
       flushedLocalRef.current = false;
       setCurrentUser(null);
       setFeedItems([]);
+      setFeedPosts([]);
+      setChatRooms([]);
+      setActiveRoomId(null);
       setFriends([]);
       setRequests([]);
       setMyDetail(buildLocalProfileDetail(localListens, localHistoryDays));
@@ -598,6 +636,15 @@ export function App() {
       setMyDetail(buildLocalProfileDetail(localListens, localHistoryDays));
     }
   }, [sessionUserId, localListens, localHistoryDays]);
+
+  // Lightweight background refresh for unread chat pill badges
+  useEffect(() => {
+    if (!sessionUserId || !supabase) return;
+    const id = window.setInterval(() => {
+      if (!document.hidden) refreshChatRooms();
+    }, 25_000);
+    return () => window.clearInterval(id);
+  }, [sessionUserId, refreshChatRooms]);
 
   const handleToggleVibe = useCallback(
     async (item: FeedItem, emoji: VibeEmoji) => {
@@ -668,6 +715,49 @@ export function App() {
   );
 
   const incomingCount = requests.filter((r) => r.incoming).length;
+  const totalUnreadChat = useMemo(
+    () => chatRooms.reduce((sum, r) => sum + r.unreadCount, 0),
+    [chatRooms],
+  );
+  const groupRooms = useMemo(
+    () => chatRooms.filter((r) => r.kind === 'group'),
+    [chatRooms],
+  );
+  const myArchiveTracks = useMemo(
+    () => (myDetail?.recentListens ?? []).map((l) => l.track),
+    [myDetail],
+  );
+  const myFavoriteTracks = useMemo(
+    () => myDetail?.profile.favoriteTracks ?? currentUser?.favoriteTracks ?? [],
+    [myDetail, currentUser],
+  );
+
+  const handleMessageFriend = useCallback(
+    async (friendId: string) => {
+      if (!supabase || !sessionUserId) {
+        setShowAuth(true);
+        return;
+      }
+      try {
+        const roomId = await openOrCreateDm(friendId);
+        await refreshChatRooms();
+        setViewingUserId(null);
+        setFriendDetail(null);
+        setActiveRoomId(roomId);
+        setTab('chat');
+      } catch (err) {
+        notify(mapAuthError(err), true);
+      }
+    },
+    [sessionUserId, refreshChatRooms, notify],
+  );
+
+  const handlePostToFeedShortcut = useCallback((track: TrackSummary) => {
+    setDraftPostTrack(track);
+    setViewingUserId(null);
+    setFriendDetail(null);
+    setTab('feed');
+  }, []);
 
   function openProfile(uid: string) {
     if (uid === sessionUserId || uid === 'local-me') {
@@ -934,7 +1024,7 @@ export function App() {
       )}
 
       <div
-        key={viewingUserId ? `friend-${viewingUserId}` : tab}
+        key={viewingUserId ? `friend-${viewingUserId}` : tab === 'chat' && activeRoomId ? `chat-${activeRoomId}` : tab}
         className="view-transition"
       >
       {viewingUserId && friendDetail ? (
@@ -949,6 +1039,9 @@ export function App() {
           currentUser={currentUser}
           onBack={() => { setViewingUserId(null); setFriendDetail(null); }}
           onTogglePreview={(key, track) => previewPlayer.toggle(key, track)}
+          onMessageFriend={() => handleMessageFriend(viewingUserId)}
+          onSendToChat={(track) => setShareToChatTrack(track)}
+          onPostToFeed={handlePostToFeedShortcut}
           onRemoveFriend={async () => {
             if (supabase && sessionUserId) {
               const { error } = await supabase.rpc('remove_friend', { p_friend_id: viewingUserId });
@@ -976,6 +1069,12 @@ export function App() {
       ) : tab === 'feed' ? (
         <FeedView
           items={feedItems}
+          posts={feedPosts}
+          groups={groupRooms}
+          archiveTracks={myArchiveTracks}
+          favoriteTracks={myFavoriteTracks}
+          nowPlayingTrack={myDetail?.nowPlaying?.track ?? null}
+          draftPostTrack={draftPostTrack}
           isSignedIn={Boolean(sessionUserId)}
           isLoading={feedLoading}
           error={feedError}
@@ -986,11 +1085,16 @@ export function App() {
           onRefresh={() => {
             if (sessionUserId) loadAllLive(sessionUserId);
           }}
-          onTogglePreview={(key, item) => previewPlayer.toggle(key, item.track)}
+          onTogglePreview={(key, track) => previewPlayer.toggle(key, track)}
           onOpenProfile={openProfile}
           onOpenFriends={() => setTab('friends')}
           onOpenAuth={() => setShowAuth(true)}
           onToggleVibe={handleToggleVibe}
+          onSendToChat={(track) => setShareToChatTrack(track)}
+          onRequestPostTrack={(track) => setDraftPostTrack(track)}
+          onPostCreated={(post) => setFeedPosts((prev) => [post, ...prev])}
+          onPostUpdated={(post) => setFeedPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)))}
+          onPostDeleted={(postId) => setFeedPosts((prev) => prev.filter((p) => p.id !== postId))}
           onStopIncognito={async () => {
             setCurrentUser((u) => (u ? { ...u, ghostUntilEpochMs: null } : u));
             if (supabase && sessionUserId) {
@@ -1010,6 +1114,28 @@ export function App() {
             if (error) notify(mapAuthError(error), true);
             else notify('Thanks! Your report was submitted.');
           }}
+          onNotify={notify}
+        />
+      ) : tab === 'chat' ? (
+        <ChatView
+          isSignedIn={Boolean(sessionUserId)}
+          currentUserId={sessionUserId}
+          rooms={chatRooms}
+          roomsLoading={chatRoomsLoading}
+          activeRoomId={activeRoomId}
+          friends={friends}
+          archiveTracks={myArchiveTracks}
+          favoriteTracks={myFavoriteTracks}
+          nowPlayingTrack={myDetail?.nowPlaying?.track ?? null}
+          preferredPlatform={preferredPlatform}
+          previewState={previewState}
+          nowMs={nowMs}
+          onSelectRoom={setActiveRoomId}
+          onRefreshRooms={refreshChatRooms}
+          onTogglePreview={(key, track) => previewPlayer.toggle(key, track)}
+          onOpenProfile={openProfile}
+          onOpenAuth={() => setShowAuth(true)}
+          onNotify={notify}
         />
       ) : tab === 'friends' ? (
         <FriendsView
@@ -1052,6 +1178,7 @@ export function App() {
             }
           }}
           onOpenProfile={openProfile}
+          onMessageFriend={handleMessageFriend}
           onOpenAuth={() => setShowAuth(true)}
           onNotify={notify}
         />
@@ -1075,6 +1202,26 @@ export function App() {
               notify('Visibility restored.');
             }}
             onTogglePreview={(key, track) => previewPlayer.toggle(key, track)}
+            onSendToChat={(track) => setShareToChatTrack(track)}
+            onPostToFeed={handlePostToFeedShortcut}
+            onSaveCustomization={async (params) => {
+              if (!sessionUserId) return;
+              await updateProfileCustomization(params);
+              setCurrentUser((u) =>
+                u
+                  ? {
+                      ...u,
+                      displayName: params.displayName ?? u.displayName,
+                      bio: params.bio,
+                      vibeTag: params.vibeTag,
+                      anthemTrack: params.anthemTrack,
+                      favoriteTracks: params.favoriteTracks,
+                    }
+                  : u,
+              );
+              await loadProfileDetail(sessionUserId, true);
+              notify('Profile customized.');
+            }}
             onRefresh={() => {
               if (sessionUserId) loadProfileDetail(sessionUserId, true);
               else setMyDetail(buildLocalProfileDetail(localListens, localHistoryDays));
@@ -1200,7 +1347,8 @@ export function App() {
             if (!supabase) return;
             const { error } = await supabase.functions.invoke('delete-account');
             if (error) {
-              notify(mapAuthError(error), true);
+              const { message: fnMsg } = await extractFunctionError(error);
+              notify(mapAuthError(fnMsg || error), true);
               return;
             }
             // Clear local session without calling global logout (user row is already gone)
@@ -1221,6 +1369,42 @@ export function App() {
       )}
       </div>
 
+      {shareToChatTrack && (
+        <ShareTrackModal
+          track={shareToChatTrack}
+          rooms={chatRooms}
+          friends={friends}
+          onSendToRoom={async (roomId, body, track) => {
+            try {
+              await sendChatMessage({ roomId, body, track });
+              await refreshChatRooms();
+              setViewingUserId(null);
+              setFriendDetail(null);
+              setActiveRoomId(roomId);
+              setTab('chat');
+              notify('Track sent.');
+            } catch (err) {
+              notify(String((err as Error)?.message ?? err), true);
+            }
+          }}
+          onSendToFriend={async (friendId, body, track) => {
+            try {
+              const roomId = await openOrCreateDm(friendId);
+              await sendChatMessage({ roomId, body, track });
+              await refreshChatRooms();
+              setViewingUserId(null);
+              setFriendDetail(null);
+              setActiveRoomId(roomId);
+              setTab('chat');
+              notify('Track sent.');
+            } catch (err) {
+              notify(String((err as Error)?.message ?? err), true);
+            }
+          }}
+          onClose={() => setShareToChatTrack(null)}
+        />
+      )}
+
       <FloatingMiniPlayer
         state={previewState}
         onPauseOrResume={() => previewPlayer.pauseOrResume()}
@@ -1233,9 +1417,7 @@ export function App() {
             className="nav-pill-bg"
             aria-hidden="true"
             style={{
-              transform: `translateX(${
-                (['feed', 'friends', 'profile', 'settings'] as const).indexOf(tab) * 100
-              }%)`,
+              transform: `translateX(${NAV_TABS.indexOf(tab) * 100}%)`,
             }}
           />
           <button
@@ -1245,6 +1427,22 @@ export function App() {
           >
             <Home size={18} strokeWidth={!viewingUserId && tab === 'feed' ? 2.1 : 1.7} />
             Feed
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${!viewingUserId && tab === 'chat' ? 'active' : ''}`}
+            onClick={() => {
+              setViewingUserId(null);
+              setFriendDetail(null);
+              setTab('chat');
+              if (sessionUserId) refreshChatRooms();
+            }}
+          >
+            <MessageCircle size={18} strokeWidth={!viewingUserId && tab === 'chat' ? 2.1 : 1.7} />
+            Chat
+            {totalUnreadChat > 0 && (
+              <span className="nav-badge">{totalUnreadChat > 99 ? '99+' : totalUnreadChat}</span>
+            )}
           </button>
           <button
             type="button"

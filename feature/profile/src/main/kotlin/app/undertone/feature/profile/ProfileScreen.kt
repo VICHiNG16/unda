@@ -25,7 +25,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DynamicFeed
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -70,6 +76,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.undertone.core.domain.repository.FriendsRepository
 import app.undertone.core.domain.repository.SettingsRepository
+import app.undertone.core.domain.repository.SocialRepository
+import app.undertone.core.model.AnthemTrack
 import app.undertone.core.model.DetectionLabSnapshot
 import app.undertone.core.model.FeedDisplayStatus
 import app.undertone.core.model.FeedItem
@@ -81,7 +89,12 @@ import app.undertone.core.model.UserProfileDetail
 import app.undertone.core.player.PreviewPlayer
 import app.undertone.core.ui.FloatingPreviewMiniBar
 import app.undertone.core.ui.LiveSignalBars
+import app.undertone.core.ui.OndaArchiveTrackPickerModal
+import app.undertone.core.ui.OndaPillChip
+import app.undertone.core.ui.OndaTextInput
+import app.undertone.core.ui.OndaTrackCard
 import app.undertone.core.ui.TrackFeedCard
+import app.undertone.core.ui.trackIdentityKey
 import app.undertone.core.ui.UndertoneAccentMuted
 import app.undertone.core.ui.UndertoneBg
 import app.undertone.core.ui.UndertoneCircleIconButton
@@ -138,6 +151,10 @@ fun ProfileScreen(
     currentUserId: String? = null,
     isSignedIn: Boolean = true,
     onOpenAuth: (() -> Unit)? = null,
+    socialRepository: SocialRepository? = null,
+    onMessageUser: ((String) -> Unit)? = null,
+    onShareTrackToChat: ((TrackSummary) -> Unit)? = null,
+    onPostTrackToFeed: ((TrackSummary) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -155,6 +172,8 @@ fun ProfileScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var confirmBlock by remember { mutableStateOf(false) }
+    var showCustomizeModal by remember { mutableStateOf(false) }
+    var customizeError by remember { mutableStateOf<String?>(null) }
 
     suspend fun loadProfile(silent: Boolean = false) {
         if (!silent) isLoading = true
@@ -582,6 +601,93 @@ fun ProfileScreen(
                                             ),
                                         )
                                     }
+                                } else if (isOwnProfile && isSignedIn && socialRepository != null) {
+                                    Spacer(Modifier.width(10.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(UndertoneSurfaceHigh)
+                                            .clickable {
+                                                customizeError = null
+                                                showCustomizeModal = true
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = null,
+                                            tint = UndertoneTextPrimary,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = "Customize",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = UndertoneTextPrimary,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                        )
+                                    }
+                                } else if (!isOwnProfile && d.isFriend && onMessageUser != null) {
+                                    Spacer(Modifier.width(10.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(UndertoneAccentMuted)
+                                            .clickable { onMessageUser(d.profile.id) }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                                            contentDescription = null,
+                                            tint = UndertonePrimary,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = "Message",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = UndertonePrimary,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (d.profile.vibeTag.isNotBlank() || d.profile.bio.isNotBlank()) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    if (d.profile.vibeTag.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(UndertoneAccentMuted)
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(
+                                                text = d.profile.vibeTag.uppercase(),
+                                                style = UndertoneLabelStyle.copy(
+                                                    fontSize = 9.sp,
+                                                    color = UndertonePrimary,
+                                                    letterSpacing = 0.7.sp,
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                    if (d.profile.bio.isNotBlank()) {
+                                        Text(
+                                            text = d.profile.bio,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = UndertoneTextPrimary.copy(alpha = 0.88f),
+                                            ),
+                                        )
+                                    }
                                 }
                             }
 
@@ -841,6 +947,67 @@ fun ProfileScreen(
                                 nowEpochMs = nowMs,
                                 isOwnCard = isOwnProfile,
                             )
+                        }
+                    }
+
+                    // Pinned Anthem Card (visible to owner & friends)
+                    d.profile.anthem?.let { anthem ->
+                        item(key = "pinned_anthem") {
+                            val anthemKey = "profile_anthem_${d.profile.id}_${anthem.track.title}_${anthem.track.artist}"
+                            val isCurrentAnthem = previewState.activeTrackKey == anthemKey
+                            UndertoneSection(
+                                title = "Anthem",
+                                trailingLabel = "PINNED",
+                                contentPadding = PaddingValues(10.dp),
+                            ) {
+                                OndaTrackCard(
+                                    track = anthem.track,
+                                    note = anthem.note,
+                                    isPlayingPreview = isCurrentAnthem && previewState.isPlaying,
+                                    isLoadingPreview = isCurrentAnthem && previewState.isLoading,
+                                    previewProgress = if (isCurrentAnthem) previewState.progress else 0f,
+                                    previewProviderLabel = if (isCurrentAnthem) previewState.providerLabel else null,
+                                    preferredPlatform = privacy.preferredPlatform,
+                                    onTogglePreview = {
+                                        previewPlayer.toggle(anthemKey, anthem.track.toTrackRef())
+                                    },
+                                    containerColor = UndertoneSurfaceHigh,
+                                )
+                            }
+                        }
+                    }
+
+                    // Favorite Tracks Showcase (up to 4 tracks)
+                    if (d.profile.favoriteTracks.isNotEmpty()) {
+                        item(key = "favorite_tracks_showcase") {
+                            UndertoneSection(
+                                title = "Favorites",
+                                trailingLabel = "${d.profile.favoriteTracks.size} pinned",
+                            ) {
+                                d.profile.favoriteTracks.take(4).forEachIndexed { idx, fav ->
+                                    val favKey = "profile_fav_${d.profile.id}_${idx}_${fav.title}_${fav.artist}"
+                                    val isCurrentFav = previewState.activeTrackKey == favKey
+                                    ProfileTrackRow(
+                                        track = fav,
+                                        metaLine = "FAVORITE %02d".format(idx + 1),
+                                        isPlayingPreview = isCurrentFav && previewState.isPlaying,
+                                        isLoadingPreview = isCurrentFav && previewState.isLoading,
+                                        previewProgress = if (isCurrentFav) previewState.progress else 0f,
+                                        previewProviderLabel = if (isCurrentFav) previewState.providerLabel else null,
+                                        preferredPlatform = privacy.preferredPlatform,
+                                        onTogglePreview = {
+                                            previewPlayer.toggle(favKey, fav.toTrackRef())
+                                        },
+                                        onOpenExternal = {
+                                            val url = privacy.preferredPlatform.buildOpenUrl(fav.toTrackRef())
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }
+                                        },
+                                        showDivider = idx < d.profile.favoriteTracks.take(4).lastIndex,
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1277,6 +1444,8 @@ fun ProfileScreen(
                                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                             }
                                         },
+                                        onShareToChat = if (isSignedIn) onShareTrackToChat?.let { cb -> { cb(item.track) } } else null,
+                                        onPostToFeed = if (isSignedIn) onPostTrackToFeed?.let { cb -> { cb(item.track) } } else null,
                                         showDivider = false,
                                     )
                                 }
@@ -1303,6 +1472,37 @@ fun ProfileScreen(
                 )
             }
         }
+    }
+
+    if (showCustomizeModal && socialRepository != null && detail != null) {
+        val currentDetail = detail!!
+        CustomizeProfileModal(
+            initialDisplayName = currentDetail.profile.displayName.orEmpty(),
+            initialBio = currentDetail.profile.bio,
+            initialVibeTag = currentDetail.profile.vibeTag,
+            initialAnthem = currentDetail.profile.anthem,
+            initialFavorites = currentDetail.profile.favoriteTracks,
+            archiveTracks = currentDetail.recentListens.map { it.track },
+            errorMessage = customizeError,
+            onSave = { displayName, bio, vibeTag, anthem, favorites ->
+                scope.launch {
+                    customizeError = null
+                    socialRepository.updateProfileCustomization(
+                        displayName = displayName.trim().takeIf { it.isNotEmpty() },
+                        bio = bio.trim(),
+                        vibeTag = vibeTag.trim(),
+                        anthem = anthem,
+                        favoriteTracks = favorites.take(4),
+                    ).onSuccess {
+                        showCustomizeModal = false
+                        loadProfile(silent = true)
+                    }.onFailure { err ->
+                        customizeError = err.message ?: "Could not save profile."
+                    }
+                }
+            },
+            onDismiss = { showCustomizeModal = false },
+        )
     }
 
     if (confirmRemove) {
@@ -1412,6 +1612,8 @@ private fun ProfileTrackRow(
     preferredPlatform: StreamingPlatform,
     onTogglePreview: () -> Unit,
     onOpenExternal: () -> Unit,
+    onShareToChat: (() -> Unit)? = null,
+    onPostToFeed: (() -> Unit)? = null,
     showDivider: Boolean = false,
 ) {
     val canPreview = track.hasPreviewCandidate || track.title.isNotBlank()
@@ -1536,11 +1738,35 @@ private fun ProfileTrackRow(
 
             Spacer(Modifier.width(6.dp))
 
+            if (onPostToFeed != null) {
+                UndertoneCircleIconButton(
+                    onClick = onPostToFeed,
+                    icon = Icons.Rounded.DynamicFeed,
+                    contentDescription = "Post to feed",
+                    size = 30.dp,
+                    containerColor = Color.Transparent,
+                    borderColor = Color.Transparent,
+                    tint = UndertoneTextTertiary,
+                )
+            }
+
+            if (onShareToChat != null) {
+                UndertoneCircleIconButton(
+                    onClick = onShareToChat,
+                    icon = Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = "Share to chat",
+                    size = 30.dp,
+                    containerColor = Color.Transparent,
+                    borderColor = Color.Transparent,
+                    tint = UndertoneTextTertiary,
+                )
+            }
+
             UndertoneCircleIconButton(
                 onClick = onOpenExternal,
                 icon = Icons.AutoMirrored.Rounded.OpenInNew,
                 contentDescription = "Open in ${preferredPlatform.displayName}",
-                size = 32.dp,
+                size = 30.dp,
                 containerColor = Color.Transparent,
                 borderColor = Color.Transparent,
                 tint = UndertoneTextTertiary,
@@ -1610,5 +1836,311 @@ private fun formatRelativeListenTime(playedAtMs: Long, nowMs: Long): String {
             if (daysDiff <= 1) "yesterday, $hhmm"
             else SimpleDateFormat("MMM d, HH:mm", Locale.US).format(Date(playedAtMs))
         }
+    }
+}
+
+private val VIBE_TAG_PRESETS = listOf(
+    "late night",
+    "vinyl head",
+    "ambient",
+    "club ready",
+    "lo-fi focus",
+)
+
+@Composable
+private fun CustomizeProfileModal(
+    initialDisplayName: String,
+    initialBio: String,
+    initialVibeTag: String,
+    initialAnthem: AnthemTrack?,
+    initialFavorites: List<TrackSummary>,
+    archiveTracks: List<TrackSummary>,
+    errorMessage: String?,
+    onSave: (String, String, String, AnthemTrack?, List<TrackSummary>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var displayName by remember { mutableStateOf(initialDisplayName) }
+    var bio by remember { mutableStateOf(initialBio) }
+    var vibeTag by remember { mutableStateOf(initialVibeTag) }
+    var anthemTrack by remember { mutableStateOf(initialAnthem?.track) }
+    var anthemNote by remember { mutableStateOf(initialAnthem?.note.orEmpty()) }
+    var favorites by remember { mutableStateOf(initialFavorites.take(4)) }
+    var showAnthemPicker by remember { mutableStateOf(false) }
+    var showFavoritesPicker by remember { mutableStateOf(false) }
+
+    UndertoneModal(
+        onDismissRequest = onDismiss,
+        eyebrow = "CUSTOMIZE PROFILE",
+        title = "Edit profile",
+        confirmLabel = "Save",
+        dismissLabel = "Cancel",
+        onConfirm = {
+            val anthem = anthemTrack?.let { AnthemTrack(track = it, note = anthemNote.trim()) }
+            onSave(displayName, bio, vibeTag, anthem, favorites)
+        },
+    ) {
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(390.dp),
+        ) {
+            item {
+                OndaTextInput(
+                    label = "Display name",
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    placeholder = "Your name",
+                    maxLength = 40,
+                )
+            }
+            item {
+                OndaTextInput(
+                    label = "Bio",
+                    value = bio,
+                    onValueChange = { bio = it },
+                    placeholder = "A short note about your taste...",
+                    singleLine = false,
+                    minHeight = 64.dp,
+                    maxLength = 160,
+                )
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OndaTextInput(
+                        label = "Vibe tag",
+                        value = vibeTag,
+                        onValueChange = { vibeTag = it },
+                        placeholder = "e.g. late night",
+                        maxLength = 32,
+                    )
+                    androidx.compose.foundation.lazy.LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        itemsIndexed(VIBE_TAG_PRESETS) { _, preset ->
+                            OndaPillChip(
+                                label = preset,
+                                selected = vibeTag.equals(preset, ignoreCase = true),
+                                onClick = { vibeTag = preset },
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "PINNED ANTHEM",
+                        style = UndertoneLabelStyle.copy(
+                            fontSize = 9.sp,
+                            color = UndertoneTextTertiary,
+                        ),
+                    )
+                    val curAnthem = anthemTrack
+                    if (curAnthem != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(UndertoneRadius.Control))
+                                .background(UndertoneAccentMuted)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = UndertonePrimary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = curAnthem.title,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = UndertoneTextPrimary,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = curAnthem.artist,
+                                    style = UndertoneMonoStyle.copy(
+                                        fontSize = 10.sp,
+                                        color = UndertonePrimary,
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear anthem",
+                                tint = UndertoneTextSecondary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable {
+                                        anthemTrack = null
+                                        anthemNote = ""
+                                    },
+                            )
+                        }
+                        OndaTextInput(
+                            label = "Anthem note (optional)",
+                            value = anthemNote,
+                            onValueChange = { anthemNote = it },
+                            placeholder = "Why this song defines your vibe",
+                            maxLength = 80,
+                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(UndertoneRadius.Control))
+                                .background(UndertoneBg)
+                                .clickable { showAnthemPicker = true }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LibraryMusic,
+                                contentDescription = null,
+                                tint = UndertonePrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Pick Anthem from Archive or custom",
+                                style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextPrimary),
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "FAVORITE TRACKS (${favorites.size}/4)",
+                            style = UndertoneLabelStyle.copy(
+                                fontSize = 9.sp,
+                                color = UndertoneTextTertiary,
+                            ),
+                        )
+                        Text(
+                            text = "Pick from Archive",
+                            style = UndertoneMonoStyle.copy(
+                                fontSize = 10.sp,
+                                color = UndertonePrimary,
+                            ),
+                            modifier = Modifier.clickable { showFavoritesPicker = true },
+                        )
+                    }
+                    if (favorites.isEmpty()) {
+                        Text(
+                            text = "Tap \"Pick from Archive\" to pin up to 4 tracks.",
+                            style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                        )
+                    } else {
+                        favorites.forEach { fav ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(UndertoneRadius.Control))
+                                    .background(UndertoneBg)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = fav.title,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = UndertoneTextPrimary,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = fav.artist,
+                                        style = UndertoneMonoStyle.copy(
+                                            fontSize = 10.sp,
+                                            color = UndertoneTextSecondary,
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove favorite",
+                                    tint = UndertoneTextSecondary,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable {
+                                            favorites = favorites.filterNot {
+                                                trackIdentityKey(it) == trackIdentityKey(fav)
+                                            }
+                                        },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (!errorMessage.isNullOrBlank()) {
+                item {
+                    Text(
+                        text = errorMessage,
+                        style = UndertoneMonoStyle.copy(
+                            fontSize = 10.sp,
+                            color = UndertoneError,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAnthemPicker) {
+        OndaArchiveTrackPickerModal(
+            title = "Choose Anthem",
+            eyebrow = "PINNED ANTHEM",
+            recentTracks = archiveTracks,
+            favoriteTracks = favorites,
+            allowCustomEntry = true,
+            onSelectTrack = { track ->
+                anthemTrack = track
+                showAnthemPicker = false
+            },
+            onDismiss = { showAnthemPicker = false },
+        )
+    }
+
+    if (showFavoritesPicker) {
+        val selectedKeys = favorites.map { trackIdentityKey(it) }.toSet()
+        OndaArchiveTrackPickerModal(
+            title = "Favorites (${favorites.size}/4)",
+            eyebrow = "SHOWCASE",
+            recentTracks = archiveTracks,
+            favoriteTracks = favorites,
+            selectedKeys = selectedKeys,
+            multiSelect = true,
+            allowCustomEntry = true,
+            confirmLabel = "Done",
+            onSelectTrack = { track ->
+                val k = trackIdentityKey(track)
+                val exists = favorites.any { trackIdentityKey(it) == k }
+                favorites = when {
+                    exists -> favorites.filterNot { trackIdentityKey(it) == k }
+                    favorites.size < 4 -> favorites + track
+                    else -> favorites
+                }
+            },
+            onConfirmMulti = { showFavoritesPicker = false },
+            onDismiss = { showFavoritesPicker = false },
+        )
     }
 }
