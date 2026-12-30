@@ -29,6 +29,7 @@ interface FriendsViewProps {
   onOpenAuth: () => void;
   onNotify: (text: string, isError?: boolean) => void;
   embedded?: boolean;
+  initialLoading?: boolean;
   externalInviteTick?: number;
 }
 
@@ -47,6 +48,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   onOpenAuth,
   onNotify,
   embedded = false,
+  initialLoading = false,
   externalInviteTick = 0,
 }) => {
   const [query, setQuery] = useState('');
@@ -319,7 +321,12 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         )}
 
         <div className="section-label muted">CIRCLE · {friends.length}</div>
-        {friends.length === 0 ? (
+        {initialLoading && friends.length === 0 ? (
+          <div className="card" style={{ padding: 20, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Loader2 size={16} className="spin" color="var(--primary)" />
+            <span className="small muted">Loading your circle...</span>
+          </div>
+        ) : friends.length === 0 ? (
           <div className="card" style={{ padding: 20, gap: 12 }}>
             <div className="col" style={{ gap: 4 }}>
               <div className="bold">No friends added yet</div>

@@ -1,8 +1,15 @@
 package app.undertone.feature.chat
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -142,6 +149,7 @@ fun ChatScreen(
     initialRooms: List<ChatRoomSummary> = emptyList(),
     hasLoadedRoomsInitially: Boolean = false,
     onRoomsLoaded: (List<ChatRoomSummary>) -> Unit = {},
+    isActive: Boolean = true,
     topContent: (@Composable () -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
@@ -185,7 +193,7 @@ fun ChatScreen(
         onDispose { onConversationOpenChange(false) }
     }
 
-    BackHandler(enabled = activeRoomId != null) {
+    BackHandler(enabled = isActive && activeRoomId != null) {
         activeRoomId = null
         messages = emptyList()
         errorMessage = null
@@ -336,6 +344,19 @@ fun ChatScreen(
     }
 
     val showMiniBar = previewState.isPlaying || previewState.isLoading || previewState.isPaused
+    val listState = rememberLazyListState()
+    var initialScrollDoneForRoom by remember(activeRoomId) { mutableStateOf(false) }
+
+    LaunchedEffect(messages.size, activeRoomId, isLoadingEarlier) {
+        if (activeRoomId != null && messages.isNotEmpty() && !isLoadingEarlier) {
+            if (!initialScrollDoneForRoom) {
+                runCatching { listState.scrollToItem(messages.lastIndex) }
+                initialScrollDoneForRoom = true
+            } else {
+                runCatching { listState.animateScrollToItem(messages.lastIndex) }
+            }
+        }
+    }
 
     // Signed-out empty state
     if (!isSignedIn) {
@@ -405,18 +426,23 @@ fun ChatScreen(
         return
     }
 
-    // Active conversation screen
-    val openId = activeRoomId
+    AnimatedContent(
+        targetState = activeRoomId,
+        transitionSpec = {
+            val opening = targetState != null && initialState == null
+            if (opening) {
+                (slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 8 } + fadeIn(tween(160))) togetherWith
+                    (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 12 } + fadeOut(tween(140)))
+            } else {
+                (slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { -it / 12 } + fadeIn(tween(160))) togetherWith
+                    (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 8 } + fadeOut(tween(140)))
+            }
+        },
+        label = "chat_room_transition",
+    ) { openId ->
     if (openId != null) {
         val isGroup = activeRoom?.kind.equals("group", ignoreCase = true)
         val liveMembers = activeRoom?.members?.filter { it.isLive }.orEmpty()
-        val listState = rememberLazyListState()
-
-        LaunchedEffect(messages.size, openId) {
-            if (messages.isNotEmpty() && !isLoadingEarlier) {
-                runCatching { listState.animateScrollToItem(messages.lastIndex) }
-            }
-        }
 
         Scaffold(
             containerColor = UndertoneBg,
@@ -1004,8 +1030,7 @@ fun ChatScreen(
                 onDismiss = { showGroupInfoModal = false },
             )
         }
-        return
-    }
+    } else {
 
     // Inbox screen
     val filteredRooms = remember(rooms, searchQuery) {
@@ -1311,6 +1336,8 @@ fun ChatScreen(
             },
             onDismiss = { showNewGroupModal = false },
         )
+    }
+    }
     }
 }
 

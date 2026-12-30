@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -96,6 +97,8 @@ import app.undertone.core.ui.UndertoneTextSecondary
 import app.undertone.core.ui.UndertoneTextTertiary
 import app.undertone.core.ui.UndertoneWarning
 import app.undertone.core.ui.UndertoneWarningMuted
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -123,6 +126,11 @@ fun FriendsScreen(
     embedded: Boolean = false,
     inviteTrigger: Int = 0,
     refreshTrigger: Int = 0,
+    initialFriends: List<FriendSummary> = emptyList(),
+    initialRequests: List<FriendRequestItem> = emptyList(),
+    initialFeedByUser: Map<String, FeedItem> = emptyMap(),
+    hasLoadedInitially: Boolean = false,
+    onDataChanged: (List<FriendSummary>, List<FriendRequestItem>) -> Unit = { _, _ -> },
     topContent: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -130,9 +138,12 @@ fun FriendsScreen(
     val scope = rememberCoroutineScope()
     val isSignedIn = !currentUserId.isNullOrBlank()
 
-    var friends by remember { mutableStateOf<List<FriendSummary>>(emptyList()) }
-    var requests by remember { mutableStateOf<List<FriendRequestItem>>(emptyList()) }
-    var feedByUser by remember { mutableStateOf<Map<String, FeedItem>>(emptyMap()) }
+    var friends by remember { mutableStateOf(initialFriends) }
+    var requests by remember { mutableStateOf(initialRequests) }
+    var feedByUser by remember { mutableStateOf(initialFeedByUser) }
+    var hasLoaded by remember {
+        mutableStateOf(hasLoadedInitially || initialFriends.isNotEmpty() || initialRequests.isNotEmpty())
+    }
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<FriendSummary>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
@@ -154,14 +165,22 @@ fun FriendsScreen(
 
     suspend fun load() {
         try {
-            friendsRepository.listFriends().onSuccess { friends = it }
-            friendsRepository.listRequests().onSuccess {
-                requests = it
-                onRequestsCountChanged(it.count { r -> r.incoming })
+            coroutineScope {
+                val friendsDef = async { friendsRepository.listFriends() }
+                val requestsDef = async { friendsRepository.listRequests() }
+                val feedDef = feedRepository?.let { repo -> async { repo.getFeed() } }
+
+                friendsDef.await().onSuccess { friends = it }
+                requestsDef.await().onSuccess {
+                    requests = it
+                    onRequestsCountChanged(it.count { r -> r.incoming })
+                }
+                feedDef?.await()?.onSuccess { page ->
+                    feedByUser = page.items.associateBy { it.userId }
+                }
             }
-            feedRepository?.getFeed()?.onSuccess { page ->
-                feedByUser = page.items.associateBy { it.userId }
-            }
+            hasLoaded = true
+            onDataChanged(friends, requests)
         } finally {
             isRefreshing = false
         }
@@ -221,13 +240,33 @@ fun FriendsScreen(
         }
     }
 
+    LaunchedEffect(initialFriends, initialRequests, initialFeedByUser, hasLoadedInitially) {
+        if (embedded) {
+            if (initialFriends.isNotEmpty() || hasLoadedInitially) {
+                friends = initialFriends
+            }
+            if (initialRequests.isNotEmpty() || hasLoadedInitially) {
+                requests = initialRequests
+            }
+            if (initialFeedByUser.isNotEmpty() || hasLoadedInitially) {
+                feedByUser = initialFeedByUser
+            }
+            if (hasLoadedInitially || initialFriends.isNotEmpty() || initialRequests.isNotEmpty()) {
+                hasLoaded = true
+            }
+        }
+    }
+
     LaunchedEffect(isSignedIn) {
         if (isSignedIn) {
-            load()
+            if (!embedded || !hasLoadedInitially) {
+                load()
+            }
         } else {
             friends = emptyList()
             requests = emptyList()
             feedByUser = emptyMap()
+            hasLoaded = false
             onRequestsCountChanged(0)
         }
     }
@@ -616,9 +655,28 @@ fun FriendsScreen(
                 item(key = "circle_section") {
                     UndertoneSection(
                         title = "Circle",
-                        trailingLabel = "${friends.size}",
+                        trailingLabel = if (!hasLoaded && sortedFriends.isEmpty()) "..." else "${friends.size}",
                     ) {
-                        if (sortedFriends.isEmpty()) {
+                        if (!hasLoaded && sortedFriends.isEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = UndertoneSpacing.CardPadding, vertical = 20.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = UndertonePrimary,
+                                    trackColor = UndertoneHairline,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "Loading your circle...",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                )
+                            }
+                        } else if (sortedFriends.isEmpty()) {
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier

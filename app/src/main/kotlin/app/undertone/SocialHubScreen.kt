@@ -1,5 +1,11 @@
 package app.undertone
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,13 +48,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlin.math.roundToInt
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import app.undertone.core.domain.repository.FeedRepository
 import app.undertone.core.domain.repository.FriendsRepository
 import app.undertone.core.domain.repository.SettingsRepository
@@ -78,8 +93,6 @@ import app.undertone.core.ui.UndertoneTextSecondary
 import app.undertone.core.ui.UndertoneTextTertiary
 import app.undertone.feature.chat.ChatScreen
 import app.undertone.feature.friends.FriendsScreen
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * Unified Friends hub: combines live listening friends strip, incoming friend requests,
@@ -111,13 +124,19 @@ fun SocialHubScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     var segment by rememberSaveable { mutableStateOf("chats") }
+    var visitedPeople by remember { mutableStateOf(segment == "people") }
     var isConversationOpen by remember { mutableStateOf(false) }
     var friends by remember { mutableStateOf<List<FriendSummary>>(emptyList()) }
     var requests by remember { mutableStateOf<List<FriendRequestItem>>(emptyList()) }
+    var hasLoadedHub by remember { mutableStateOf(false) }
     var cachedRooms by remember { mutableStateOf<List<ChatRoomSummary>>(emptyList()) }
     var hasLoadedRooms by remember { mutableStateOf(false) }
     var feedByUser by remember { mutableStateOf<Map<String, FeedItem>>(emptyMap()) }
     var openingRoomId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(segment) {
+        if (segment == "people") visitedPeople = true
+    }
 
     var newGroupTrigger by remember { mutableIntStateOf(0) }
     var newMessageTrigger by remember { mutableIntStateOf(0) }
@@ -128,20 +147,36 @@ fun SocialHubScreen(
         if (!isSignedIn) {
             friends = emptyList()
             requests = emptyList()
+            hasLoadedHub = false
             cachedRooms = emptyList()
             hasLoadedRooms = false
             feedByUser = emptyMap()
             onRequestsCountChanged(0)
             return
         }
-        friendsRepository.listFriends().onSuccess { friends = it }
-        friendsRepository.listRequests().onSuccess { list ->
-            requests = list
-            onRequestsCountChanged(list.count { it.incoming })
+        coroutineScope {
+            val friendsDef = async { friendsRepository.listFriends() }
+            val requestsDef = async { friendsRepository.listRequests() }
+            val feedDef = async { feedRepository.getFeed() }
+            val roomsDef = if (!hasLoadedRooms) async { socialRepository.listChatRooms() } else null
+
+            friendsDef.await().onSuccess { friends = it }
+            requestsDef.await().onSuccess { list ->
+                requests = list
+                onRequestsCountChanged(list.count { it.incoming })
+            }
+            feedDef.await().onSuccess { page ->
+                feedByUser = page.items.associateBy { it.userId }
+            }
+            roomsDef?.await()?.onSuccess { list ->
+                cachedRooms = list
+                hasLoadedRooms = true
+                onUnreadCountChanged(list.sumOf { it.unreadCount })
+            }
         }
-        feedRepository.getFeed().onSuccess { page ->
-            feedByUser = page.items.associateBy { it.userId }
-        }
+        hasLoadedHub = true
+        // Pre-mount People pane quietly after initial data lands so first switch is instant
+        if (!visitedPeople) visitedPeople = true
     }
 
     LaunchedEffect(lifecycle, isSignedIn) {
@@ -368,10 +403,14 @@ fun SocialHubScreen(
                 }
             }
 
-            // Inline Incoming Friend Request Banner
-            if (incomingRequests.isNotEmpty()) {
-                val first = incomingRequests.first()
-                Row(
+            // Inline Incoming Friend Request Banner (only on Chats tab; People tab already lists requests)
+            AnimatedVisibility(
+                visible = segment == "chats" && incomingRequests.isNotEmpty(),
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(120)),
+            ) {
+                val first = incomingRequests.firstOrNull()
+                if (first != null) Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
@@ -522,8 +561,55 @@ fun SocialHubScreen(
             )
         }
 
+        if (!isConversationOpen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            ) {
+                hubTopContent()
+            }
+        }
+
+        val density = LocalDensity.current
+        val subSlidePx = remember(density) { with(density) { 12.dp.toPx() } }
+        val chatsActive = segment == "chats" || isConversationOpen
+        val peopleActive = segment == "people" && !isConversationOpen
+
+        val chatsAlpha by animateFloatAsState(
+            targetValue = if (chatsActive) 1f else 0f,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "hub_chats_alpha",
+        )
+        val chatsOffsetPx by animateFloatAsState(
+            targetValue = if (chatsActive) 0f else -subSlidePx,
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+            label = "hub_chats_offset",
+        )
+        val peopleAlpha by animateFloatAsState(
+            targetValue = if (peopleActive) 1f else 0f,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "hub_people_alpha",
+        )
+        val peopleOffsetPx by animateFloatAsState(
+            targetValue = if (peopleActive) 0f else subSlidePx,
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+            label = "hub_people_offset",
+        )
+
         Box(modifier = Modifier.weight(1f)) {
-            if (segment == "chats" || isConversationOpen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(if (chatsActive) 1f else 0f)
+                    .offset {
+                        IntOffset(
+                            x = if (!chatsActive && chatsAlpha <= 0.001f) 100_000 else chatsOffsetPx.roundToInt(),
+                            y = 0,
+                        )
+                    }
+                    .graphicsLayer { alpha = chatsAlpha },
+            ) {
                 ChatScreen(
                     socialRepository = socialRepository,
                     friendsRepository = friendsRepository,
@@ -555,22 +641,45 @@ fun SocialHubScreen(
                         cachedRooms = loaded
                         hasLoadedRooms = true
                     },
-                    topContent = hubTopContent,
+                    isActive = chatsActive,
                 )
-            } else {
-                FriendsScreen(
-                    friendsRepository = friendsRepository,
-                    onOpenProfile = onOpenProfile,
-                    currentUserId = currentUserId,
-                    onRequestsCountChanged = onRequestsCountChanged,
-                    feedRepository = feedRepository,
-                    onOpenAuth = onOpenAuth,
-                    onMessageFriend = openDmWith,
-                    embedded = true,
-                    inviteTrigger = inviteTrigger,
-                    refreshTrigger = refreshTrigger,
-                    topContent = hubTopContent,
-                )
+            }
+
+            if (visitedPeople) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (peopleActive) 1f else 0f)
+                        .offset {
+                            IntOffset(
+                                x = if (!peopleActive && peopleAlpha <= 0.001f) 100_000 else peopleOffsetPx.roundToInt(),
+                                y = 0,
+                            )
+                        }
+                        .graphicsLayer { alpha = peopleAlpha },
+                ) {
+                    FriendsScreen(
+                        friendsRepository = friendsRepository,
+                        onOpenProfile = onOpenProfile,
+                        currentUserId = currentUserId,
+                        onRequestsCountChanged = onRequestsCountChanged,
+                        feedRepository = feedRepository,
+                        onOpenAuth = onOpenAuth,
+                        onMessageFriend = openDmWith,
+                        embedded = true,
+                        inviteTrigger = inviteTrigger,
+                        refreshTrigger = refreshTrigger,
+                        initialFriends = friends,
+                        initialRequests = requests,
+                        initialFeedByUser = feedByUser,
+                        hasLoadedInitially = hasLoadedHub,
+                        onDataChanged = { nextFriends, nextRequests ->
+                            friends = nextFriends
+                            requests = nextRequests
+                            onRequestsCountChanged(nextRequests.count { it.incoming })
+                        },
+                    )
+                }
             }
         }
     }

@@ -3,8 +3,13 @@ package app.undertone.feature.feed
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -148,6 +154,8 @@ import coil3.compose.AsyncImage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -179,6 +187,7 @@ fun FeedScreen(
     onShareTrackToChat: ((TrackSummary) -> Unit)? = null,
     pendingPostTrack: TrackSummary? = null,
     onConsumePendingPostTrack: () -> Unit = {},
+    externalRefreshTrigger: Int = 0,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -188,8 +197,10 @@ fun FeedScreen(
 
     var items by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
     var lastServerNow by remember { mutableLongStateOf(0L) }
+    var hasLoadedFeed by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
+    val feedListState = rememberLazyListState()
     var remoteConfig by remember { mutableStateOf<AppRemoteConfig?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
     var filterMode by rememberSaveable { mutableStateOf("all") }
@@ -258,31 +269,61 @@ fun FeedScreen(
             items = emptyList()
             posts = emptyList()
             errorMessage = null
+            hasLoadedFeed = true
             isRefreshing = false
             return
         }
-        val result = if (full || lastServerNow == 0L) {
-            feedRepository.getFeed()
-        } else {
-            feedRepository.getFeedChanges(lastServerNow)
-        }
-        result
-            .onSuccess { page ->
-                items = page.items
-                lastServerNow = page.serverNowEpochMs
-                errorMessage = null
+        coroutineScope {
+            val feedDef = async {
+                if (full || lastServerNow == 0L) {
+                    feedRepository.getFeed()
+                } else {
+                    feedRepository.getFeedChanges(lastServerNow)
+                }
             }
-            .onFailure { errorMessage = it.message ?: "Failed to load feed" }
-        refreshPosts()
+            val postsDef = async { refreshPosts() }
+            feedDef.await()
+                .onSuccess { page ->
+                    items = page.items
+                    lastServerNow = page.serverNowEpochMs
+                    errorMessage = null
+                }
+                .onFailure { errorMessage = it.message ?: "Failed to load feed" }
+            postsDef.await()
+        }
+        hasLoadedFeed = true
         isRefreshing = false
+    }
+
+    LaunchedEffect(externalRefreshTrigger) {
+        if (externalRefreshTrigger > 0 && isSignedIn) {
+            isRefreshing = true
+            if (feedListState.firstVisibleItemIndex > 0 || feedListState.firstVisibleItemScrollOffset > 0) {
+                runCatching { feedListState.animateScrollToItem(0) }
+            }
+            infoMessage = "Refreshing feed \u00B7 swipe back again to exit"
+            refresh(full = true)
+        }
+    }
+
+    LaunchedEffect(infoMessage) {
+        if (infoMessage != null) {
+            delay(3_500L)
+            infoMessage = null
+        }
     }
 
     LaunchedEffect(lifecycle, isSignedIn) {
         if (!isSignedIn) {
             items = emptyList()
             errorMessage = null
+            hasLoadedFeed = true
             isRefreshing = false
             return@LaunchedEffect
+        }
+        val cached = feedRepository.getCachedFeed()
+        if (cached.isNotEmpty() && items.isEmpty()) {
+            items = cached
         }
         feedRepository.getRemoteConfig().onSuccess { remoteConfig = it }
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -551,6 +592,7 @@ fun FeedScreen(
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                 }
                             },
+                            onShareToChat = onShareTrackToChat?.let { cb -> { cb(focusedItem.track) } },
                             onOpenProfile = { onOpenProfile(focusedItem.userId) },
                             onReportWrongMatch = if (focusedItem.track.isResolved) {
                                 { reportNote = ""; reportTarget = focusedItem }
@@ -569,6 +611,7 @@ fun FeedScreen(
                         )
                     } else {
                         LazyColumn(
+                            state = feedListState,
                             contentPadding = PaddingValues(
                                 start = UndertoneSpacing.ScreenHorizontal,
                                 end = UndertoneSpacing.ScreenHorizontal,
@@ -650,81 +693,45 @@ fun FeedScreen(
                                 item(key = "filter_bar") {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
+                                        FeedFilterPill(
+                                            label = "All",
+                                            count = items.size + posts.size,
+                                            selected = filterMode == "all",
+                                            activeContainer = UndertoneSurfaceHigh,
+                                            activeContent = UndertoneTextPrimary,
+                                            activeCountColor = UndertoneTextSecondary,
+                                            onClick = { filterMode = "all" },
+                                        )
+                                        FeedFilterPill(
+                                            label = "Live",
+                                            count = liveItems.size,
+                                            selected = filterMode == "live",
+                                            activeContainer = UndertoneAccentMuted,
+                                            activeContent = UndertonePrimary,
+                                            activeCountColor = UndertonePrimary,
+                                            onClick = { filterMode = "live" },
+                                        )
+                                        if (socialRepository != null) {
                                             FeedFilterPill(
-                                                label = "All",
-                                                count = items.size + posts.size,
-                                                selected = filterMode == "all",
+                                                label = "Posts",
+                                                count = posts.size,
+                                                selected = filterMode == "posts",
                                                 activeContainer = UndertoneSurfaceHigh,
                                                 activeContent = UndertoneTextPrimary,
-                                                activeCountColor = UndertoneTextSecondary,
-                                                onClick = { filterMode = "all" },
-                                            )
-                                            FeedFilterPill(
-                                                label = "Live",
-                                                count = liveItems.size,
-                                                selected = filterMode == "live",
-                                                activeContainer = UndertoneAccentMuted,
-                                                activeContent = UndertonePrimary,
                                                 activeCountColor = UndertonePrimary,
-                                                onClick = { filterMode = "live" },
+                                                onClick = { filterMode = "posts" },
                                             )
-                                            if (socialRepository != null) {
-                                                FeedFilterPill(
-                                                    label = "Posts",
-                                                    count = posts.size,
-                                                    selected = filterMode == "posts",
-                                                    activeContainer = UndertoneSurfaceHigh,
-                                                    activeContent = UndertoneTextPrimary,
-                                                    activeCountColor = UndertonePrimary,
-                                                    onClick = { filterMode = "posts" },
-                                                )
-                                            }
-                                        }
-                                        if (socialRepository != null) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(UndertoneRadius.Pill))
-                                                    .background(UndertoneAccentMuted)
-                                                    .clickable {
-                                                        composerTrack = null
-                                                        composerCaption = ""
-                                                        composerGroupId = null
-                                                        showPostComposer = true
-                                                        scope.launch {
-                                                            socialRepository.listChatRooms().onSuccess { rooms ->
-                                                                groupRooms = rooms.filter { it.kind.equals("group", ignoreCase = true) }
-                                                            }
-                                                            loadArchiveForComposer()
-                                                        }
-                                                    }
-                                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Add,
-                                                    contentDescription = null,
-                                                    tint = UndertonePrimary,
-                                                    modifier = Modifier.size(14.dp),
-                                                )
-                                                Text(
-                                                    text = "Share",
-                                                    style = MaterialTheme.typography.bodySmall.copy(
-                                                        color = UndertonePrimary,
-                                                        fontWeight = FontWeight.Medium,
-                                                    ),
-                                                    maxLines = 1,
-                                                )
-                                            }
                                         }
                                     }
+                                }
+                            }
+
+                            if (!hasLoadedFeed && items.isEmpty() && posts.isEmpty() && errorMessage == null) {
+                                item(key = "feed_loading_placeholders") {
+                                    FeedLoadingPlaceholders()
                                 }
                             }
 
@@ -797,7 +804,7 @@ fun FeedScreen(
                                         nowMs = nowMs,
                                     )
                                 }
-                            } else if (filterMode == "posts" && posts.isEmpty()) {
+                            } else if (hasLoadedFeed && filterMode == "posts" && posts.isEmpty()) {
                                 item(key = "empty_posts") {
                                     EmptyPostsCard(
                                         onShareTrack = {
@@ -872,7 +879,7 @@ fun FeedScreen(
                                 }
                             }
 
-                            if (filterMode != "posts" && items.isEmpty() && posts.isEmpty() && errorMessage == null) {
+                            if (hasLoadedFeed && filterMode != "posts" && items.isEmpty() && posts.isEmpty() && errorMessage == null) {
                                 item(key = "empty_feed") {
                                     EmptyFeedCard(onOpenFriends = onOpenFriends)
                                 }
@@ -1734,7 +1741,11 @@ private fun OndaFeedHeader(
                     )
                 }
 
-                if (showToggleMode) {
+                AnimatedVisibility(
+                    visible = showToggleMode,
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(120)),
+                ) {
                     UndertoneCircleIconButton(
                         onClick = onToggleMode,
                         icon = if (isFocusMode) Icons.Rounded.Layers else Icons.Rounded.Album,
@@ -1769,6 +1780,7 @@ private fun OndaFocusFeedView(
     onTogglePreview: () -> Unit,
     onToggleResonate: () -> Unit,
     onOpenExternal: () -> Unit,
+    onShareToChat: (() -> Unit)? = null,
     onOpenProfile: () -> Unit,
     onReportWrongMatch: (() -> Unit)?,
     nowEpochMs: Long,
@@ -2107,38 +2119,7 @@ private fun OndaFocusFeedView(
                     }
                 }
 
-                // Circular Play Preview button with sage progress ring
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(48.dp)) {
-                    if (isLoadingPreview) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = UndertonePrimary,
-                            trackColor = UndertoneSurfaceHigh,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    } else {
-                        if (isPlayingPreview) {
-                            CircularProgressIndicator(
-                                progress = { previewProgress.coerceIn(0f, 1f) },
-                                strokeWidth = 2.5.dp,
-                                color = UndertonePrimary,
-                                trackColor = UndertoneSurfaceHigh,
-                                modifier = Modifier.size(48.dp),
-                            )
-                        }
-                        UndertoneCircleIconButton(
-                            onClick = onTogglePreview,
-                            icon = if (isPlayingPreview) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlayingPreview) "Pause preview" else "Play preview",
-                            size = 42.dp,
-                            containerColor = if (isPlayingPreview) UndertoneAccentMuted else UndertonePrimary,
-                            borderColor = Color.Transparent,
-                            tint = if (isPlayingPreview) UndertonePrimary else UndertoneOnPrimary,
-                        )
-                    }
-                }
-
-                // Circular Resonate toggle button (borderless tonal)
+                // Circular Resonate toggle button (borderless tonal); cover artwork itself handles Play/Pause preview
                 val resBg by animateColorAsState(
                     targetValue = if (resonatedByMe) UndertoneAccentMuted else UndertoneSurface,
                     animationSpec = tween(160),
@@ -2212,34 +2193,57 @@ private fun OndaFocusFeedView(
 
             Spacer(Modifier.height(16.dp))
 
-            // Full-width rounded-xl tonal "Open in <Service>" CTA
-            Surface(
-                onClick = onOpenExternal,
-                shape = RoundedCornerShape(UndertoneRadius.Control),
-                color = UndertoneSurfaceHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
+            // Full-width rounded-xl tonal "Open in <Service>" CTA + optional Send-to-chat button
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.fillMaxSize(),
+                Surface(
+                    onClick = onOpenExternal,
+                    shape = RoundedCornerShape(UndertoneRadius.Control),
+                    color = UndertoneSurfaceHigh,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        tint = UndertoneTextPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Open in $preferredPlatformName",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            color = UndertoneTextPrimary,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            tint = UndertoneTextPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Open in $preferredPlatformName",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                color = UndertoneTextPrimary,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        )
+                    }
+                }
+                if (onShareToChat != null) {
+                    Surface(
+                        onClick = onShareToChat,
+                        shape = RoundedCornerShape(UndertoneRadius.Control),
+                        color = UndertoneSurfaceHigh,
+                        modifier = Modifier.size(50.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Send to chat",
+                                tint = UndertoneTextPrimary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -2684,6 +2688,78 @@ private fun SignedOutFeedCard(onSignIn: () -> Unit) {
                     fontWeight = FontWeight.Medium,
                 ),
             )
+        }
+    }
+}
+
+@Composable
+private fun FeedLoadingPlaceholders() {
+    val transition = rememberInfiniteTransition(label = "feed_skeleton")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.5f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "feed_skeleton_alpha",
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(UndertoneSpacing.Sm)) {
+        repeat(2) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(UndertoneSurface.copy(alpha = pulseAlpha))
+                    .padding(UndertoneSpacing.CardPadding),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(UndertoneSurfaceHigh),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(108.dp)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(UndertoneSurfaceHigh),
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(UndertoneSurfaceHigh),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .width(164.dp)
+                                .height(13.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(UndertoneSurfaceHigh),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(112.dp)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(UndertoneSurfaceHigh),
+                        )
+                    }
+                }
+            }
         }
     }
 }

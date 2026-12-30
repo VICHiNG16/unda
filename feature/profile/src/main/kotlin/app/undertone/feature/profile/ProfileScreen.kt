@@ -2,6 +2,8 @@ package app.undertone.feature.profile
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -127,7 +129,12 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -158,6 +165,7 @@ fun ProfileScreen(
     onPostTrackToFeed: ((TrackSummary) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     val previewState by previewPlayer.state.collectAsState()
     val privacy by (settingsRepository?.privacySettings?.collectAsState(initial = UserPrivacySettings())
@@ -180,16 +188,22 @@ fun ProfileScreen(
 
     suspend fun loadProfile(silent: Boolean = false) {
         if (!silent) isLoading = true
-        friendsRepository.getProfileDetail(userId)
-            .onSuccess {
-                detail = it
-                errorMessage = null
+        coroutineScope {
+            val targetDef = async { friendsRepository.getProfileDetail(userId) }
+            val viewerDef = if (!isOwnProfile && !currentUserId.isNullOrBlank()) {
+                async { friendsRepository.getProfileDetail(currentUserId) }
+            } else {
+                null
             }
-            .onFailure {
-                if (!silent) errorMessage = it.message ?: "Could not load profile."
-            }
-        if (!isOwnProfile && !currentUserId.isNullOrBlank()) {
-            friendsRepository.getProfileDetail(currentUserId).onSuccess { viewerDetail = it }
+            targetDef.await()
+                .onSuccess {
+                    detail = it
+                    errorMessage = null
+                }
+                .onFailure {
+                    if (!silent) errorMessage = it.message ?: "Could not load profile."
+                }
+            viewerDef?.await()?.onSuccess { viewerDetail = it }
         }
         isLoading = false
         isRefreshing = false
@@ -197,6 +211,16 @@ fun ProfileScreen(
 
     LaunchedEffect(userId) {
         loadProfile()
+    }
+
+    LaunchedEffect(lifecycle, userId, isSignedIn) {
+        if (!isSignedIn) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(10_000L)
+                loadProfile(silent = true)
+            }
+        }
     }
 
     val primarySession = remember(labSnapshot, isOwnProfile) {
@@ -401,12 +425,19 @@ fun ProfileScreen(
             )
         },
     ) { padding ->
-        if (d == null) {
+        Crossfade(
+            targetState = d != null,
+            animationSpec = tween(durationMillis = 180),
+            label = "profile_load_crossfade",
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) { hasDetail ->
+        if (!hasDetail) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
                     .padding(24.dp),
             ) {
                 Column(
@@ -433,8 +464,8 @@ fun ProfileScreen(
                     }
                 }
             }
-            return@Scaffold
-        }
+        } else {
+        val d = detail ?: return@Crossfade
 
         val stats = d.stats
         val peakHourLabel = stats.peakHourLocal?.let { h ->
@@ -472,9 +503,7 @@ fun ProfileScreen(
         }
 
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = Modifier.fillMaxSize(),
         ) {
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
@@ -1478,6 +1507,8 @@ fun ProfileScreen(
                         .padding(start = 16.dp, end = 16.dp, bottom = 92.dp),
                 )
             }
+        }
+        }
         }
     }
 

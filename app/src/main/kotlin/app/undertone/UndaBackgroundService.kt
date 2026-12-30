@@ -1,5 +1,7 @@
 package app.undertone
 
+import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,14 +10,18 @@ import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import app.undertone.core.data.local.UserPreferencesDataSource
+import app.undertone.core.data.supabase.SupabaseClientHolder
+import app.undertone.core.data.sync.OutboxSyncWorker
 import app.undertone.core.detection.DetectionCoordinator
 import app.undertone.core.detection.MediaListenerService
 import app.undertone.core.detection.PermissionHelper
@@ -24,6 +30,7 @@ import app.undertone.core.domain.repository.FriendsRepository
 import app.undertone.core.domain.repository.OutboxRepository
 import app.undertone.core.domain.repository.SettingsRepository
 import app.undertone.core.domain.repository.SocialRepository
+import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,6 +39,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import app.undertone.core.model.AppUpdateInfo
+import app.undertone.core.model.UpdateImportance
+import app.undertone.core.model.classifyUpdateImportance
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -57,6 +69,7 @@ class UndaBackgroundService : Service(), KoinComponent {
     private val socialRepository: SocialRepository by inject()
     private val prefs: UserPreferencesDataSource by inject()
     private val coordinator: DetectionCoordinator by inject()
+    private val supabaseHolder: SupabaseClientHolder by inject()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
@@ -86,6 +99,31 @@ class UndaBackgroundService : Service(), KoinComponent {
         pollJob?.cancel()
         scope.cancel()
         super.onDestroy()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        OutboxSyncWorker.enqueue(applicationContext)
+        val enabled = runCatching {
+            runBlocking { settingsRepository.privacySettings.first().backgroundSyncEnabled }
+        }.getOrDefault(true)
+        if (enabled) {
+            runCatching {
+                val restartIntent = Intent(applicationContext, UndaBackgroundService::class.java)
+                val pi = PendingIntent.getForegroundService(
+                    applicationContext,
+                    NOTIF_ID_LIVE_SYNC + 1,
+                    restartIntent,
+                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                val am = getSystemService(AlarmManager::class.java)
+                am?.set(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + 1_500L,
+                    pi,
+                )
+            }
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun startInForeground(subtitle: String) {
@@ -147,6 +185,10 @@ class UndaBackgroundService : Service(), KoinComponent {
                     break
                 }
 
+                // Actively poll MediaSessions and advance the debounce state machine even if OS callbacks stall
+                MediaListenerService.pollActiveSessionsNow(this@UndaBackgroundService, coordinator)
+                coordinator.tickNow()
+
                 // Update ongoing notification subtitle from active session snapshot
                 val active = coordinator.labSnapshot.value.activeSessions
                     .firstOrNull { it.isPrimary && !it.title.isNullOrBlank() }
@@ -159,8 +201,11 @@ class UndaBackgroundService : Service(), KoinComponent {
                 }
                 updateForegroundSubtitle(subtitle)
 
-                // Periodically nudge MediaListenerService rebind if access is granted
-                if (tick % 5 == 0 && PermissionHelper.hasNotificationListenerAccess(this@UndaBackgroundService)) {
+                // Periodically nudge MediaListenerService rebind if disconnected
+                if (tick % 15 == 0 &&
+                    PermissionHelper.hasNotificationListenerAccess(this@UndaBackgroundService) &&
+                    !coordinator.labSnapshot.value.listenerConnected
+                ) {
                     runCatching {
                         NotificationListenerService.requestRebind(
                             ComponentName(this@UndaBackgroundService, MediaListenerService::class.java),
@@ -168,20 +213,92 @@ class UndaBackgroundService : Service(), KoinComponent {
                     }
                 }
 
-                // Flush queued track changes / listens
-                val user = runCatching { authRepository.currentUser.first() }.getOrNull()
-                if (user != null) {
+                // Check session cheaply without querying profiles table over HTTP
+                val sb = supabaseHolder.client
+                runCatching { sb?.auth?.awaitInitialization() }
+                val hasSession = sb?.auth?.currentSessionOrNull() != null
+                if (hasSession) {
+                    // Zero network I/O when outbox is empty
                     runCatching { outboxRepository.flushNow() }
-                    if (privacy?.pushNotificationsEnabled != false &&
+                    if (tick % 4 == 0 &&
+                        privacy?.pushNotificationsEnabled != false &&
                         PermissionHelper.hasPostNotificationsPermission(this@UndaBackgroundService)
                     ) {
                         pollAndNotify()
                     }
                 }
 
+                // Quiet background update check roughly every 30 minutes
+                if (tick > 0 && tick % 450 == 0) {
+                    checkForUpdatesInBackground(privacy?.pushNotificationsEnabled != false)
+                }
+
                 tick++
-                delay(POLL_INTERVAL_MS)
+                delay(FAST_MEDIA_POLL_MS)
             }
+        }
+    }
+
+    private suspend fun checkForUpdatesInBackground(notificationsEnabled: Boolean) {
+        val result = socialRepository.checkForAppUpdates(BuildConfig.VERSION_NAME)
+        val info = result.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        runCatching {
+            prefs.recordUpdateCheck(now)
+            prefs.setCachedUpdateJson(
+                if (info.hasUpdate) json.encodeToString(info) else null,
+            )
+        }
+        if (!info.hasUpdate || !notificationsEnabled) return
+        val ver = info.latestVersion?.trim().orEmpty()
+        if (ver.isBlank()) return
+        val (_, snoozedVer, snoozeUntil) = runCatching {
+            prefs.getUpdatePromptState()
+        }.getOrDefault(Triple(0L, "", 0L))
+        val importance = classifyUpdateImportance(
+            currentVersion = BuildConfig.VERSION_NAME,
+            latestVersion = ver,
+            releaseNotes = info.releaseNotes,
+            minVersionRequired = false,
+        )
+        val isSnoozed = importance != UpdateImportance.CRITICAL &&
+            snoozedVer == ver &&
+            now < snoozeUntil
+        if (isSnoozed) return
+        val lastNotified = runCatching { prefs.getLastNotifiedUpdateVersion() }.getOrDefault("")
+        if (lastNotified == ver) return
+        runCatching { prefs.setLastNotifiedUpdateVersion(ver) }
+        showUpdateAvailableNotification(info)
+    }
+
+    private fun showUpdateAvailableNotification(info: AppUpdateInfo) {
+        val label = info.latestVersion?.removePrefix("v")?.removePrefix("V")?.ifBlank { "new" } ?: "new"
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_IN_APP_UPDATE, true)
+        }
+        val pi = PendingIntent.getActivity(
+            this,
+            NOTIF_ID_APP_UPDATE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_APP_UPDATES)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Unda v$label available")
+            .setContentText("Tap to update directly in the app")
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setContentIntent(pi)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        runCatching {
+            NotificationManagerCompat.from(this).notify(NOTIF_ID_APP_UPDATE, notification)
         }
     }
 
@@ -273,6 +390,11 @@ class UndaBackgroundService : Service(), KoinComponent {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(pi)
             .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         runCatching {
             NotificationManagerCompat.from(this).notify(roomId.hashCode(), notification)
         }
@@ -298,6 +420,11 @@ class UndaBackgroundService : Service(), KoinComponent {
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
             .setContentIntent(pi)
             .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         runCatching {
             NotificationManagerCompat.from(this).notify(("req_$userId").hashCode(), notification)
         }
@@ -307,11 +434,14 @@ class UndaBackgroundService : Service(), KoinComponent {
         const val CHANNEL_LIVE_SYNC = "unda_live_sync"
         const val CHANNEL_MESSAGES = "unda_messages"
         const val CHANNEL_FRIEND_REQUESTS = "unda_friend_requests"
+        const val CHANNEL_APP_UPDATES = "unda_app_updates"
         const val EXTRA_OPEN_ROOM_ID = "extra_open_room_id"
         const val EXTRA_OPEN_FRIENDS_REQUESTS = "extra_open_friends_requests"
+        const val EXTRA_OPEN_IN_APP_UPDATE = "extra_open_in_app_update"
         private const val ACTION_STOP = "app.undertone.action.STOP_BACKGROUND_SERVICE"
         private const val NOTIF_ID_LIVE_SYNC = 4100
-        private const val POLL_INTERVAL_MS = 12_000L
+        private const val NOTIF_ID_APP_UPDATE = 4199
+        private const val FAST_MEDIA_POLL_MS = 4_000L
 
         @Volatile
         var isAppInForeground: Boolean = false
@@ -350,6 +480,15 @@ class UndaBackgroundService : Service(), KoinComponent {
                     description = "Notifications for incoming friend requests."
                 },
             )
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_APP_UPDATES,
+                    "App updates",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = "Alerts when a new Unda release is ready to install."
+                },
+            )
         }
 
         fun syncServiceState(context: Context, enabled: Boolean) {
@@ -384,6 +523,11 @@ class UndaBackgroundService : Service(), KoinComponent {
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setContentIntent(pi)
                 .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
             runCatching {
                 NotificationManagerCompat.from(context).notify(9901, notification)
             }
@@ -410,6 +554,11 @@ class UndaBackgroundService : Service(), KoinComponent {
                 .setCategory(NotificationCompat.CATEGORY_SOCIAL)
                 .setContentIntent(pi)
                 .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
             runCatching {
                 NotificationManagerCompat.from(context).notify(9902, notification)
             }

@@ -195,6 +195,31 @@ internal fun isNewerSemver(latest: String, current: String): Boolean {
 }
 
 private val sha256Regex = Regex("\\b[a-fA-F0-9]{64}\\b")
+private val exactSha256Regex = Regex("^[a-fA-F0-9]{64}$")
+
+internal fun extractTagFromGithubRedirect(locationOrUrl: String?): String? {
+    val raw = locationOrUrl?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    val marker = "/releases/tag/"
+    val idx = raw.indexOf(marker)
+    if (idx < 0) return null
+    val tagSegment = raw.substring(idx + marker.length)
+        .substringBefore('?')
+        .substringBefore('#')
+        .substringBefore('/')
+        .trim()
+    if (tagSegment.isEmpty()) return null
+    return runCatching { java.net.URLDecoder.decode(tagSegment, Charsets.UTF_8.name()) }
+        .getOrDefault(tagSegment)
+        .takeIf { it.isNotBlank() }
+}
+
+internal fun extractGithubAssetSha256(digestField: String?): String? {
+    val raw = digestField?.trim().orEmpty()
+    if (!raw.startsWith("sha256:", ignoreCase = true)) return null
+    val hex = raw.substringAfter(':').trim()
+    return hex.takeIf { exactSha256Regex.matches(it) }?.lowercase()
+}
 
 internal fun extractSha256FromText(text: String, preferredFileName: String? = null): String? {
     if (text.isBlank()) return null
@@ -221,6 +246,18 @@ class SocialRepositoryImpl(
     private val prefs: UserPreferencesDataSource? = null,
     @Suppress("UNUSED_PARAMETER") private val localListenDao: LocalListenDao? = null,
 ) : SocialRepository {
+
+    private data class CachedReleaseSnapshot(
+        val etag: String?,
+        val tagName: String,
+        val releaseNotes: String,
+        val releaseUrl: String?,
+        val apkDownloadUrl: String?,
+        val sha256Checksum: String?,
+    )
+
+    @Volatile
+    private var cachedGithubRelease: CachedReleaseSnapshot? = null
 
     private fun requireClient(): SupabaseClient {
         val sb = client ?: error("Supabase backend is not configured.")
@@ -513,44 +550,135 @@ class SocialRepositoryImpl(
 
     override suspend fun checkForAppUpdates(currentVersionName: String): Result<AppUpdateInfo> {
         val now = System.currentTimeMillis()
+        var noReleasesYet = false
+
         val githubInfo = withContext(Dispatchers.IO) {
-            runCatching {
-                val body = httpGet(
-                    url = "https://api.github.com/repos/VICHiNG16/unda/releases/latest",
-                    accept = "application/vnd.github+json",
-                ) ?: return@runCatching null
-                val obj = socialJson.parseToJsonElement(body).asObjectOrNull() ?: return@runCatching null
-                val tagName = obj["tag_name"]?.primitiveStringOrNull()?.takeIf { it.isNotBlank() }
-                    ?: return@runCatching null
-                val releaseUrl = obj["html_url"]?.primitiveStringOrNull()
-                val notes = obj["body"]?.primitiveStringOrNull().orEmpty()
-                val assets = obj["assets"]?.asArrayOrNull().orEmpty().mapNotNull { it.asObjectOrNull() }
-                val apkAsset = assets.firstOrNull { asset ->
-                    asset["name"]?.primitiveStringOrNull()?.endsWith(".apk", ignoreCase = true) == true
-                }
-                val apkName = apkAsset?.get("name")?.primitiveStringOrNull()
-                val apkDownloadUrl = apkAsset?.get("browser_download_url")?.primitiveStringOrNull()
-                var sha256 = extractSha256FromText(notes, apkName)
-                if (sha256 == null) {
-                    val sumsAssetUrl = assets.firstOrNull { asset ->
-                        val name = asset["name"]?.primitiveStringOrNull().orEmpty()
-                        name.equals("SHA256SUMS.txt", ignoreCase = true) ||
-                            (name.contains("sha256", ignoreCase = true) && name.endsWith(".txt", ignoreCase = true))
-                    }?.get("browser_download_url")?.primitiveStringOrNull()
-                    if (!sumsAssetUrl.isNullOrBlank()) {
-                        val sumsBody = runCatching { httpGet(sumsAssetUrl, "text/plain") }.getOrNull()
-                        if (!sumsBody.isNullOrBlank()) {
-                            sha256 = extractSha256FromText(sumsBody, apkName)
-                        }
+            // 1. Primary: GitHub REST API with ETag / If-None-Match (304 costs 0 rate limit)
+            val apiResult = runCatching {
+                val conn = (URL("https://api.github.com/repos/VICHiNG16/unda/releases/latest").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "Unda-Android")
+                    cachedGithubRelease?.etag?.takeIf { it.isNotBlank() }?.let { etag ->
+                        setRequestProperty("If-None-Match", etag)
                     }
                 }
+                try {
+                    when (conn.responseCode) {
+                        HttpURLConnection.HTTP_NOT_MODIFIED -> {
+                            val cached = cachedGithubRelease ?: return@runCatching null
+                            AppUpdateInfo(
+                                currentVersion = currentVersionName,
+                                latestVersion = cached.tagName,
+                                hasUpdate = isNewerSemver(cached.tagName, currentVersionName),
+                                releaseNotes = cached.releaseNotes,
+                                releaseUrl = cached.releaseUrl,
+                                apkDownloadUrl = cached.apkDownloadUrl,
+                                sha256Checksum = cached.sha256Checksum,
+                                checkedAtEpochMs = now,
+                            )
+                        }
+                        HttpURLConnection.HTTP_NOT_FOUND -> {
+                            noReleasesYet = true
+                            null
+                        }
+                        in 200..299 -> {
+                            val body = conn.inputStream.bufferedReader().use { it.readText() }
+                            val obj = socialJson.parseToJsonElement(body).asObjectOrNull() ?: return@runCatching null
+                            val tagName = obj["tag_name"]?.primitiveStringOrNull()?.takeIf { it.isNotBlank() }
+                                ?: return@runCatching null
+                            val releaseUrl = obj["html_url"]?.primitiveStringOrNull()
+                            val notes = obj["body"]?.primitiveStringOrNull().orEmpty()
+                            val assets = obj["assets"]?.asArrayOrNull().orEmpty().mapNotNull { it.asObjectOrNull() }
+                            val apkAsset = assets.firstOrNull { asset ->
+                                val name = asset["name"]?.primitiveStringOrNull().orEmpty()
+                                name.contains("foss", ignoreCase = true) && name.endsWith(".apk", ignoreCase = true)
+                            } ?: assets.firstOrNull { asset ->
+                                asset["name"]?.primitiveStringOrNull()?.endsWith(".apk", ignoreCase = true) == true
+                            }
+                            val apkName = apkAsset?.get("name")?.primitiveStringOrNull()
+                            val apkDownloadUrl = apkAsset?.get("browser_download_url")?.primitiveStringOrNull()
+                            var sha256 = extractGithubAssetSha256(apkAsset?.get("digest")?.primitiveStringOrNull())
+                                ?: extractSha256FromText(notes, apkName)
+                            if (sha256 == null) {
+                                val sumsAssetUrl = assets.firstOrNull { asset ->
+                                    val name = asset["name"]?.primitiveStringOrNull().orEmpty()
+                                    name.equals("SHA256SUMS.txt", ignoreCase = true) ||
+                                        (name.contains("sha256", ignoreCase = true) && name.endsWith(".txt", ignoreCase = true))
+                                }?.get("browser_download_url")?.primitiveStringOrNull()
+                                if (!sumsAssetUrl.isNullOrBlank()) {
+                                    val sumsBody = runCatching { httpGet(sumsAssetUrl, "text/plain") }.getOrNull()
+                                    if (!sumsBody.isNullOrBlank()) {
+                                        sha256 = extractSha256FromText(sumsBody, apkName)
+                                    }
+                                }
+                            }
+                            val etag = conn.getHeaderField("ETag")?.takeIf { it.isNotBlank() }
+                            cachedGithubRelease = CachedReleaseSnapshot(
+                                etag = etag,
+                                tagName = tagName,
+                                releaseNotes = notes,
+                                releaseUrl = releaseUrl,
+                                apkDownloadUrl = apkDownloadUrl,
+                                sha256Checksum = sha256,
+                            )
+                            AppUpdateInfo(
+                                currentVersion = currentVersionName,
+                                latestVersion = tagName,
+                                hasUpdate = isNewerSemver(tagName, currentVersionName),
+                                releaseNotes = notes,
+                                releaseUrl = releaseUrl,
+                                apkDownloadUrl = apkDownloadUrl,
+                                sha256Checksum = sha256,
+                                checkedAtEpochMs = now,
+                            )
+                        }
+                        else -> null
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+
+            if (apiResult != null || noReleasesYet) return@withContext apiResult
+
+            // 2. Secondary: Zero-rate-limit GitHub Web Redirect fallback
+            runCatching {
+                val conn = (URL("https://github.com/VICHiNG16/unda/releases/latest").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "Unda-Android")
+                }
+                val tag = try {
+                    val code = conn.responseCode
+                    if (code in setOf(301, 302, 303, 307, 308)) {
+                        extractTagFromGithubRedirect(conn.getHeaderField("Location"))
+                    } else {
+                        null
+                    }
+                } finally {
+                    conn.disconnect()
+                } ?: return@runCatching null
+
+                val apkName = "unda-$tag-foss.apk"
+                val apkUrl = "https://github.com/VICHiNG16/unda/releases/download/$tag/$apkName"
+                val releaseUrl = "https://github.com/VICHiNG16/unda/releases/tag/$tag"
+                val sumsBody = runCatching {
+                    httpGet("https://github.com/VICHiNG16/unda/releases/download/$tag/SHA256SUMS.txt", "text/plain")
+                }.getOrNull()
+                val sha256 = sumsBody?.let { extractSha256FromText(it, apkName) }
+
                 AppUpdateInfo(
                     currentVersion = currentVersionName,
-                    latestVersion = tagName,
-                    hasUpdate = isNewerSemver(tagName, currentVersionName),
-                    releaseNotes = notes,
+                    latestVersion = tag,
+                    hasUpdate = isNewerSemver(tag, currentVersionName),
+                    releaseNotes = "",
                     releaseUrl = releaseUrl,
-                    apkDownloadUrl = apkDownloadUrl,
+                    apkDownloadUrl = apkUrl,
                     sha256Checksum = sha256,
                     checkedAtEpochMs = now,
                 )
@@ -560,7 +688,17 @@ class SocialRepositoryImpl(
         if (githubInfo != null) {
             return Result.success(githubInfo)
         }
+        if (noReleasesYet) {
+            return Result.success(
+                AppUpdateInfo(
+                    currentVersion = currentVersionName,
+                    hasUpdate = false,
+                    checkedAtEpochMs = now,
+                ),
+            )
+        }
 
+        // 3. Tertiary: Supabase app_config.feature_flags fallback
         val fallback = runCatching {
             val sb = client ?: return@runCatching null
             val row = sb.from("app_config").select().decodeSingleOrNull<JsonObject>() ?: return@runCatching null
@@ -579,13 +717,11 @@ class SocialRepositoryImpl(
             )
         }.getOrNull()
 
-        return Result.success(
-            fallback ?: AppUpdateInfo(
-                currentVersion = currentVersionName,
-                hasUpdate = false,
-                checkedAtEpochMs = now,
-            ),
-        )
+        return if (fallback != null) {
+            Result.success(fallback)
+        } else {
+            Result.failure(IllegalStateException("Could not check for updates. Check your internet connection."))
+        }
     }
 
     private fun httpGet(url: String, accept: String): String? {

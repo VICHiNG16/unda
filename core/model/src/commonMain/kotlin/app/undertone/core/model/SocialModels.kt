@@ -288,6 +288,25 @@ data class AppUpdateInfo(
     val checkedAtEpochMs: Long = 0L,
 )
 
+sealed interface InAppUpdateState {
+    data object Idle : InAppUpdateState
+    data class Downloading(
+        val version: String,
+        val progress: Float?,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+    ) : InAppUpdateState
+    data class Verifying(val version: String) : InAppUpdateState
+    data class NeedsInstallPermission(val version: String) : InAppUpdateState
+    data class AwaitingUserConfirmation(val version: String) : InAppUpdateState
+    data class Installing(val version: String) : InAppUpdateState
+    data class Failed(
+        val version: String,
+        val message: String,
+        val fallbackUrl: String? = null,
+    ) : InAppUpdateState
+}
+
 fun classifyUpdateImportance(
     currentVersion: String,
     latestVersion: String,

@@ -25,6 +25,7 @@ import { enrichFeedItem } from './lib/feedStatus';
 import { previewPlayer, PreviewState } from './lib/previewPlayer';
 import {
   checkForLatestRelease,
+  compareVersions,
   getProfileByUsername,
   jsonToAnthem,
   jsonToTrackList,
@@ -297,27 +298,64 @@ export function App() {
     importance: UpdateImportance;
   } | null>(null);
 
-  // Automatic quiet update check (max once every 6h)
+  // Automatic quiet update check (10m soft cooldown, hydrates cache, checks on focus/visibility)
   useEffect(() => {
-    const now = Date.now();
-    const lastCheck = Number(localStorage.getItem('ut_last_update_check_ms') || '0');
-    if (now - lastCheck < 6 * 3_600_000) return;
-    const timer = window.setTimeout(async () => {
-      localStorage.setItem('ut_last_update_check_ms', String(Date.now()));
-      const res = await checkForLatestRelease();
-      if (res.status !== 'update_available' || !res.release) return;
-      const importance = classifyUpdateImportance(APP_VERSION, res.release.version, res.release.body);
-      const snoozedVer = localStorage.getItem('ut_snoozed_update_ver') || '';
-      const snoozeUntil = Number(localStorage.getItem('ut_snoozed_update_until') || '0');
-      if (importance !== 'critical' && snoozedVer === res.release.version && Date.now() < snoozeUntil) {
+    const showIfUnsnoozed = (release: AppReleaseInfo) => {
+      if (compareVersions(release.version, APP_VERSION) <= 0) {
+        localStorage.removeItem('ut_cached_release_json');
         return;
       }
-      setUpdateBanner({ release: res.release, importance });
-    }, 2500);
-    return () => window.clearTimeout(timer);
+      const importance = classifyUpdateImportance(APP_VERSION, release.version, release.body);
+      const snoozedVer = localStorage.getItem('ut_snoozed_update_ver') || '';
+      const snoozeUntil = Number(localStorage.getItem('ut_snoozed_update_until') || '0');
+      if (importance !== 'critical' && snoozedVer === release.version && Date.now() < snoozeUntil) {
+        return;
+      }
+      setUpdateBanner({ release, importance });
+    };
+
+    try {
+      const cachedRaw = localStorage.getItem('ut_cached_release_json');
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as AppReleaseInfo;
+        if (cached?.version) showIfUnsnoozed(cached);
+      }
+    } catch {
+      localStorage.removeItem('ut_cached_release_json');
+    }
+
+    const maybeCheck = async () => {
+      const now = Date.now();
+      const lastCheck = Number(localStorage.getItem('ut_last_update_check_ms') || '0');
+      if (now - lastCheck < 10 * 60_000) return;
+      const res = await checkForLatestRelease();
+      if (res.status !== 'update_available' && res.status !== 'up_to_date') return;
+      localStorage.setItem('ut_last_update_check_ms', String(Date.now()));
+      if (res.status === 'update_available' && res.release) {
+        localStorage.setItem('ut_cached_release_json', JSON.stringify(res.release));
+        showIfUnsnoozed(res.release);
+      } else {
+        localStorage.removeItem('ut_cached_release_json');
+      }
+    };
+
+    const timer = window.setTimeout(() => { void maybeCheck(); }, 1500);
+    const onVisibility = () => { if (!document.hidden) void maybeCheck(); };
+    const onFocus = () => { void maybeCheck(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+    };
   }, []);
   const [tab, setTab] = useState<TabRoute>('feed');
   const [viewingUserId, setViewingUserId] = useState<string | null>(null);
+  const tabRef = useRef<TabRoute>(tab);
+  const viewingUserIdRef = useRef<string | null>(viewingUserId);
+  useEffect(() => { tabRef.current = tab; }, [tab]);
+  useEffect(() => { viewingUserIdRef.current = viewingUserId; }, [viewingUserId]);
   const [adminConsoleOpen, setAdminConsoleOpen] = useState(false);
   const [preferredPlatform, setPreferredPlatform] = useState<StreamingPlatformId>(() => {
     const saved = localStorage.getItem('ut_preferred_platform');
@@ -581,7 +619,7 @@ export function App() {
   }, []);
 
   const loadProfileDetail = useCallback(
-    async (targetId: string, asMine: boolean) => {
+    async (targetId: string, asMine: boolean, opts?: { silent?: boolean }) => {
       if (!supabase || !sessionUserId) {
         if (asMine) {
           setMyDetail(buildLocalProfileDetail(localListens, localHistoryDays));
@@ -590,7 +628,9 @@ export function App() {
       }
       const { data, error } = await supabase.rpc('get_user_profile_detail', { p_target_id: targetId });
       if (error || !data) {
-        notify(mapAuthError(error), true);
+        if (!opts?.silent) {
+          notify(mapAuthError(error), true);
+        }
         return;
       }
       const p = data.profile;
@@ -741,19 +781,88 @@ export function App() {
     }
   }, [sessionUserId, localListens, localHistoryDays]);
 
-  // Automatic silent refresh for feed, posts, live friends, requests & chat unread counts
+  // Automatic silent refresh for feed, posts, live friends, requests, chat unread counts & open profiles
   useEffect(() => {
     if (!sessionUserId || !supabase) return;
-    const runSilent = () => {
+    let tick = 0;
+    const runSilent = (forceProfiles = false) => {
+      if (document.hidden && !forceProfiles) return;
       loadAllLive(sessionUserId, { silent: true });
+      if (forceProfiles || tabRef.current === 'profile' || tick % 2 === 0) {
+        loadProfileDetail(sessionUserId, true, { silent: true });
+      }
+      const openFriendId = viewingUserIdRef.current;
+      if (openFriendId && openFriendId !== sessionUserId) {
+        loadProfileDetail(openFriendId, false, { silent: true });
+      }
+      tick += 1;
     };
-    const id = window.setInterval(runSilent, 20_000);
-    document.addEventListener('visibilitychange', runSilent);
+    const id = window.setInterval(() => runSilent(false), 8_000);
+    const onVisibility = () => {
+      if (!document.hidden) runSilent(true);
+    };
+    const onFocus = () => runSilent(true);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
     return () => {
       window.clearInterval(id);
-      document.removeEventListener('visibilitychange', runSilent);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
     };
-  }, [sessionUserId, loadAllLive]);
+  }, [sessionUserId, loadAllLive, loadProfileDetail]);
+
+  // Supabase Realtime subscription on now_playing for instant live song updates in browser
+  useEffect(() => {
+    const sb = supabase;
+    if (!sessionUserId || !sb) return;
+    let debounceTimer: number | null = null;
+    let artworkRetryTimer: number | null = null;
+
+    const triggerRefresh = (needsArtworkFollowup: boolean) => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        loadAllLive(sessionUserId, { silent: true });
+        loadProfileDetail(sessionUserId, true, { silent: true });
+        const openFriendId = viewingUserIdRef.current;
+        if (openFriendId && openFriendId !== sessionUserId) {
+          loadProfileDetail(openFriendId, false, { silent: true });
+        }
+      }, 350);
+
+      if (needsArtworkFollowup) {
+        if (artworkRetryTimer !== null) window.clearTimeout(artworkRetryTimer);
+        artworkRetryTimer = window.setTimeout(() => {
+          loadAllLive(sessionUserId, { silent: true });
+          loadProfileDetail(sessionUserId, true, { silent: true });
+          const openFriendId = viewingUserIdRef.current;
+          if (openFriendId && openFriendId !== sessionUserId) {
+            loadProfileDetail(openFriendId, false, { silent: true });
+          }
+        }, 3_500);
+      }
+    };
+
+    const channel = sb
+      .channel(`now_playing_live_${sessionUserId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'now_playing' },
+        (payload) => {
+          const row = payload.new as Record<string, unknown> | undefined;
+          const stateCode = Number(row?.state ?? 0);
+          const hasTrackId = Boolean(row?.track_id);
+          const needsArtworkFollowup = !hasTrackId && (stateCode === 1 || stateCode === 2);
+          triggerRefresh(needsArtworkFollowup);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      if (artworkRetryTimer !== null) window.clearTimeout(artworkRetryTimer);
+      sb.removeChannel(channel);
+    };
+  }, [sessionUserId, loadAllLive, loadProfileDetail]);
 
   // Resolve shared /u/<username> link once signed in
   useEffect(() => {
@@ -1303,6 +1412,7 @@ export function App() {
           currentUserId={sessionUserId}
           rooms={chatRooms}
           roomsLoading={chatRoomsLoading}
+          initialLoading={feedLoading}
           activeRoomId={activeRoomId}
           friends={friends}
           requests={requests}

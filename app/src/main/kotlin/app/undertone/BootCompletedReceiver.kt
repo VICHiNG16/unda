@@ -19,6 +19,13 @@ class BootCompletedReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val prefs = UserPreferencesDataSource(context.applicationContext)
+                if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                    AppUpdateInstaller.cleanupUpdateCache(
+                        context.applicationContext,
+                        abandonStaleSessions = true,
+                    )
+                    prefs.clearCachedUpdateState()
+                }
                 val privacy = prefs.privacySettings.first()
                 if (privacy.backgroundSyncEnabled) {
                     UndaBackgroundService.syncServiceState(context.applicationContext, true)

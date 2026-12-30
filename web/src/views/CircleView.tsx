@@ -18,6 +18,7 @@ interface CircleViewProps {
   currentUserId: string | null;
   rooms: ChatRoom[];
   roomsLoading: boolean;
+  initialLoading?: boolean;
   activeRoomId: string | null;
   friends: FriendSummary[];
   requests: FriendRequestItem[];
@@ -47,6 +48,7 @@ export const CircleView: React.FC<CircleViewProps> = ({
   currentUserId,
   rooms,
   roomsLoading,
+  initialLoading = false,
   activeRoomId,
   friends,
   requests,
@@ -264,8 +266,8 @@ export const CircleView: React.FC<CircleViewProps> = ({
           </div>
         )}
 
-        {/* Inline Incoming Friend Request Banner */}
-        {incomingRequests.length > 0 && (
+        {/* Inline Incoming Friend Request Banner (shown on Chats tab only; People tab lists all requests) */}
+        {segment === 'chats' && incomingRequests.length > 0 && (
           <div className="inline-req-card">
             <div className="col" style={{ gap: 1, minWidth: 0 }}>
               <span className="mono-label" style={{ color: 'var(--primary)', fontSize: 9.5 }}>
@@ -323,6 +325,7 @@ export const CircleView: React.FC<CircleViewProps> = ({
           </button>
         </div>
 
+        <div key={segment} className="view-transition">
         {segment === 'chats' ? (
           <ChatView
             embedded
@@ -350,6 +353,7 @@ export const CircleView: React.FC<CircleViewProps> = ({
         ) : (
           <FriendsView
             embedded
+            initialLoading={initialLoading}
             externalInviteTick={inviteTick}
             isSignedIn={isSignedIn}
             friends={friends}
@@ -366,6 +370,7 @@ export const CircleView: React.FC<CircleViewProps> = ({
             onNotify={onNotify}
           />
         )}
+        </div>
       </main>
     </>
   );

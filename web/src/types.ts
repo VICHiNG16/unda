@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.9.2';
+export const APP_VERSION = '0.9.3';
 export const GITHUB_REPO = 'VICHiNG16/unda';
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
 

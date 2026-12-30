@@ -2,6 +2,7 @@ package app.undertone.feature.onboarding
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -138,6 +139,23 @@ fun OnboardingScreen(
     var isError by remember { mutableStateOf(false) }
     var hasAccess by remember { mutableStateOf(PermissionHelper.hasNotificationListenerAccess(context)) }
     val installOrigin = remember { PermissionHelper.detectInstallOrigin(context) }
+
+    BackHandler(enabled = forgotPasswordMode || (!startAtAuth && step > 0) || (startAtAuth && step > 1)) {
+        when {
+            forgotPasswordMode -> {
+                forgotPasswordMode = false
+                statusMessage = null
+            }
+            step == 1 && !startAtAuth -> {
+                statusMessage = null
+                step = 0
+            }
+            step > 1 -> {
+                statusMessage = null
+                step -= 1
+            }
+        }
+    }
 
     LaunchedEffect(externalAuthError) {
         if (!externalAuthError.isNullOrBlank()) {

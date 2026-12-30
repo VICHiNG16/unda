@@ -1,6 +1,7 @@
 package app.undertone.core.detection
 
 import android.content.ComponentName
+import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -125,7 +126,21 @@ class MediaListenerService : NotificationListenerService(), KoinComponent {
             controller.registerCallback(callback, handler)
         }
 
-        fun snapshot(observedAtElapsedMs: Long): RawPlayback {
+        fun snapshot(observedAtElapsedMs: Long): RawPlayback =
+            snapshotController(controller, observedAtElapsedMs)
+
+        fun release() {
+            runCatching { controller.unregisterCallback(callback) }
+        }
+    }
+
+    companion object {
+        private const val HEARTBEAT_INTERVAL_MS = 10_000L
+
+        fun snapshotController(
+            controller: MediaController,
+            observedAtElapsedMs: Long,
+        ): RawPlayback {
             val md = controller.metadata
             val pb = controller.playbackState
             val duration = md?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0L }
@@ -152,10 +167,6 @@ class MediaListenerService : NotificationListenerService(), KoinComponent {
             )
         }
 
-        fun release() {
-            runCatching { controller.unregisterCallback(callback) }
-        }
-
         private fun buildMetadataDump(md: MediaMetadata?): Map<String, String> {
             if (md == null) return emptyMap()
             val out = LinkedHashMap<String, String>()
@@ -172,9 +183,24 @@ class MediaListenerService : NotificationListenerService(), KoinComponent {
             }
             return out
         }
-    }
 
-    companion object {
-        private const val HEARTBEAT_INTERVAL_MS = 20_000L
+        fun pollActiveSessionsNow(
+            context: Context,
+            coordinator: DetectionCoordinator,
+        ): Boolean {
+            if (!PermissionHelper.hasNotificationListenerAccess(context)) return false
+            val manager = context.getSystemService(MediaSessionManager::class.java) ?: return false
+            val component = ComponentName(context, MediaListenerService::class.java)
+            val active = runCatching { manager.getActiveSessions(component) }.getOrNull() ?: return false
+            val now = SystemClock.elapsedRealtime()
+            val snapshots = active
+                .filter { it.packageName != context.packageName }
+                .map { snapshotController(it, now) }
+            if (!coordinator.labSnapshot.value.listenerConnected) {
+                coordinator.onListenerConnected()
+            }
+            coordinator.onActiveSessionsChanged(snapshots)
+            return true
+        }
     }
 }

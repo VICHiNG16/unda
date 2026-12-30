@@ -12,6 +12,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -20,7 +22,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,6 +69,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -111,10 +116,14 @@ import app.undertone.core.domain.repository.SettingsRepository
 import app.undertone.core.domain.repository.SocialRepository
 import app.undertone.core.model.AppUpdateInfo
 import app.undertone.core.model.DetectionLabSnapshot
+import app.undertone.core.model.InAppUpdateState
 import app.undertone.core.model.SharedProfileCard
 import app.undertone.core.model.TrackSummary
 import app.undertone.core.model.UpdateImportance
 import app.undertone.core.model.classifyUpdateImportance
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.Locale
 import app.undertone.core.player.PreviewPlayer
 import app.undertone.core.ui.UndertoneAccentMuted
 import app.undertone.core.ui.UndertoneBg
@@ -158,11 +167,14 @@ class MainActivity : ComponentActivity() {
     private val coordinator: DetectionCoordinator by inject()
     private val previewPlayer: PreviewPlayer by inject()
     private val supabaseHolder: SupabaseClientHolder by inject()
+    private val appUpdateInstaller: AppUpdateInstaller by inject()
     private val pendingAuthError = MutableStateFlow<String?>(null)
     private val showPasswordRecoveryModal = MutableStateFlow(false)
     private val pendingNotificationRoomId = MutableStateFlow<String?>(null)
     private val pendingOpenFriendsRequests = MutableStateFlow(false)
+    private val pendingStartInAppUpdate = MutableStateFlow(false)
     private val pendingSharedUsernameFlow = MutableStateFlow<String?>(null)
+    private val updateJson = Json { ignoreUnknownKeys = true }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -201,7 +213,9 @@ class MainActivity : ComponentActivity() {
                 val recoveryModalVisible by showPasswordRecoveryModal.collectAsState()
                 val notifRoomId by pendingNotificationRoomId.collectAsState()
                 val openFriendsReqs by pendingOpenFriendsRequests.collectAsState()
+                val startInAppUpdateSignal by pendingStartInAppUpdate.collectAsState()
                 val incomingSharedUsername by pendingSharedUsernameFlow.collectAsState()
+                val installerState by appUpdateInstaller.state.collectAsState()
                 val privacy by settingsRepository.privacySettings.collectAsState(
                     initial = app.undertone.core.model.UserPrivacySettings(),
                 )
@@ -213,8 +227,11 @@ class MainActivity : ComponentActivity() {
                 }
 
                 var selectedTabIndex by rememberSaveable { mutableIntStateOf(if (onboardingDone == true && currentUser == null) 2 else 0) }
+                val initialMountedTab = remember { selectedTabIndex }
                 var visitedTabs by remember { mutableStateOf(setOf(selectedTabIndex)) }
                 var userSwitchedTab by rememberSaveable { mutableStateOf(false) }
+                var feedExternalRefreshTrigger by remember { mutableIntStateOf(0) }
+                var feedExitArmedUntilMs by remember { mutableLongStateOf(0L) }
 
                 var hasNotificationAccess by remember {
                     mutableStateOf(PermissionHelper.hasNotificationListenerAccess(context))
@@ -228,38 +245,122 @@ class MainActivity : ComponentActivity() {
                 var pendingPostTrack by remember { mutableStateOf<TrackSummary?>(null) }
                 var sharedProfilePreview by remember { mutableStateOf<SharedProfileCard?>(null) }
                 var preservedUsernameForAuth by remember { mutableStateOf<String?>(null) }
+                var detectedUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
                 var pendingUpdatePrompt by remember { mutableStateOf<Pair<AppUpdateInfo, Pair<UpdateImportance, Boolean>>?>(null) }
 
+                fun maybePromptUpdate(
+                    info: AppUpdateInfo,
+                    minVersionRequired: Boolean,
+                    snoozedVersion: String,
+                    snoozeUntilMs: Long,
+                    now: Long,
+                ) {
+                    val latestVer = info.latestVersion?.trim().orEmpty()
+                    if (!info.hasUpdate && !minVersionRequired) return
+                    if (latestVer.isBlank() && !minVersionRequired) return
+                    val importance = classifyUpdateImportance(
+                        currentVersion = BuildConfig.VERSION_NAME,
+                        latestVersion = latestVer.ifBlank { BuildConfig.VERSION_NAME },
+                        releaseNotes = info.releaseNotes,
+                        minVersionRequired = minVersionRequired,
+                    )
+                    val isSnoozed = !minVersionRequired &&
+                        importance != UpdateImportance.CRITICAL &&
+                        snoozedVersion == latestVer &&
+                        now < snoozeUntilMs
+                    if (!isSnoozed) {
+                        pendingUpdatePrompt = info to (importance to minVersionRequired)
+                    }
+                }
+
+                // 1. Hydrate cached update info immediately so prompts never vanish across restarts
                 LaunchedEffect(Unit) {
-                    delay(2_500L)
-                    val now = System.currentTimeMillis()
-                    val (lastCheckMs, snoozedVersion, snoozeUntilMs) = runCatching {
-                        userPrefs.getUpdatePromptState()
-                    }.getOrDefault(Triple(0L, "", 0L))
+                    val cachedRaw = runCatching { userPrefs.getCachedUpdateJson() }.getOrNull()
+                    if (!cachedRaw.isNullOrBlank()) {
+                        val cached = runCatching {
+                            updateJson.decodeFromString<AppUpdateInfo>(cachedRaw)
+                        }.getOrNull()
+                        if (cached != null) {
+                            if (cached.currentVersion != BuildConfig.VERSION_NAME) {
+                                runCatching { userPrefs.clearCachedUpdateState() }
+                            } else if (cached.hasUpdate) {
+                                detectedUpdateInfo = cached
+                                val (_, snoozedVersion, snoozeUntilMs) = runCatching {
+                                    userPrefs.getUpdatePromptState()
+                                }.getOrDefault(Triple(0L, "", 0L))
+                                maybePromptUpdate(
+                                    info = cached,
+                                    minVersionRequired = false,
+                                    snoozedVersion = snoozedVersion,
+                                    snoozeUntilMs = snoozeUntilMs,
+                                    now = System.currentTimeMillis(),
+                                )
+                            }
+                        }
+                    }
+                }
 
-                    val remoteCfg = feedRepository.getRemoteConfig().getOrNull()
-                    val minVersionRequired = remoteCfg != null && remoteCfg.minSupportedVersion > BuildConfig.VERSION_CODE
+                // 2. Check on every foreground entry (3m soft cooldown) & every 20m while open
+                LaunchedEffect(lifecycleOwner) {
+                    lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        delay(1_500L)
+                        while (true) {
+                            val now = System.currentTimeMillis()
+                            val (lastCheckMs, snoozedVersion, snoozeUntilMs) = runCatching {
+                                userPrefs.getUpdatePromptState()
+                            }.getOrDefault(Triple(0L, "", 0L))
+                            val remoteCfg = feedRepository.getRemoteConfig().getOrNull()
+                            val minVersionRequired = remoteCfg != null && remoteCfg.minSupportedVersion > BuildConfig.VERSION_CODE
+                            val shouldFetchNetwork = minVersionRequired || (now - lastCheckMs) >= 3 * 60_000L
 
-                    val shouldCheck = minVersionRequired || (now - lastCheckMs) >= 6 * 3_600_000L
-                    if (!shouldCheck) return@LaunchedEffect
+                            if (shouldFetchNetwork) {
+                                socialRepository.checkForAppUpdates(BuildConfig.VERSION_NAME).onSuccess { info ->
+                                    runCatching {
+                                        userPrefs.recordUpdateCheck(now)
+                                        userPrefs.setCachedUpdateJson(
+                                            if (info.hasUpdate) updateJson.encodeToString(info) else null,
+                                        )
+                                    }
+                                    detectedUpdateInfo = info
+                                    maybePromptUpdate(
+                                        info = info,
+                                        minVersionRequired = minVersionRequired,
+                                        snoozedVersion = snoozedVersion,
+                                        snoozeUntilMs = snoozeUntilMs,
+                                        now = now,
+                                    )
+                                }
+                            } else {
+                                detectedUpdateInfo?.let { existing ->
+                                    maybePromptUpdate(
+                                        info = existing,
+                                        minVersionRequired = minVersionRequired,
+                                        snoozedVersion = snoozedVersion,
+                                        snoozeUntilMs = snoozeUntilMs,
+                                        now = now,
+                                    )
+                                }
+                            }
+                            delay(20 * 60_000L)
+                        }
+                    }
+                }
 
-                    userPrefs.recordUpdateCheck(now)
-                    socialRepository.checkForAppUpdates(BuildConfig.VERSION_NAME).onSuccess { info ->
-                        val latestVer = info.latestVersion?.trim().orEmpty()
-                        if (!info.hasUpdate && !minVersionRequired) return@onSuccess
-                        if (latestVer.isBlank() && !minVersionRequired) return@onSuccess
-                        val importance = classifyUpdateImportance(
-                            currentVersion = BuildConfig.VERSION_NAME,
-                            latestVersion = latestVer.ifBlank { BuildConfig.VERSION_NAME },
-                            releaseNotes = info.releaseNotes,
-                            minVersionRequired = minVersionRequired,
-                        )
-                        val isSnoozed = !minVersionRequired &&
-                            importance != UpdateImportance.CRITICAL &&
-                            snoozedVersion == latestVer &&
-                            now < snoozeUntilMs
-                        if (!isSnoozed) {
-                            pendingUpdatePrompt = info to (importance to minVersionRequired)
+                LaunchedEffect(startInAppUpdateSignal, detectedUpdateInfo) {
+                    if (!startInAppUpdateSignal) return@LaunchedEffect
+                    val info = detectedUpdateInfo
+                    if (info != null && info.hasUpdate) {
+                        pendingStartInAppUpdate.value = false
+                        appUpdateInstaller.startUpdate(info)
+                    } else {
+                        socialRepository.checkForAppUpdates(BuildConfig.VERSION_NAME).onSuccess { fresh ->
+                            pendingStartInAppUpdate.value = false
+                            detectedUpdateInfo = fresh
+                            if (fresh.hasUpdate) {
+                                appUpdateInstaller.startUpdate(fresh)
+                            }
+                        }.onFailure {
+                            pendingStartInAppUpdate.value = false
                         }
                     }
                 }
@@ -273,6 +374,7 @@ class MainActivity : ComponentActivity() {
                             }
                             Lifecycle.Event.ON_RESUME -> {
                                 hasNotificationAccess = PermissionHelper.hasNotificationListenerAccess(context)
+                                appUpdateInstaller.onAppResumed()
                             }
                             Lifecycle.Event.ON_STOP -> {
                                 UndaBackgroundService.isAppInForeground = false
@@ -337,6 +439,31 @@ class MainActivity : ComponentActivity() {
                                 saveState = false
                             }
                             launchSingleTop = true
+                        }
+                    }
+                }
+
+                LaunchedEffect(currentRoute, selectedTabIndex) {
+                    if (currentRoute != "main" || selectedTabIndex != 0) {
+                        feedExitArmedUntilMs = 0L
+                    }
+                }
+
+                BackHandler(
+                    enabled = currentRoute == "main" && !(selectedTabIndex == 1 && isChatConversationOpen),
+                ) {
+                    if (selectedTabIndex != 0) {
+                        navigateToMain(0)
+                    } else {
+                        val now = System.currentTimeMillis()
+                        if (now < feedExitArmedUntilMs) {
+                            feedExitArmedUntilMs = 0L
+                            if (!moveTaskToBack(true)) {
+                                finish()
+                            }
+                        } else {
+                            feedExitArmedUntilMs = now + 8_000L
+                            feedExternalRefreshTrigger += 1
                         }
                     }
                 }
@@ -504,15 +631,20 @@ class MainActivity : ComponentActivity() {
                                 for (index in tabs.indices) {
                                     if (index !in visitedTabs) continue
                                     key(index) {
+                                        var hasAppeared by remember { mutableStateOf(index == initialMountedTab) }
+                                        LaunchedEffect(Unit) {
+                                            hasAppeared = true
+                                        }
                                         val isActive = selectedTabIndex == index
+                                        val effectiveActive = isActive && hasAppeared
                                         val animAlpha by animateFloatAsState(
-                                            targetValue = if (isActive) 1f else 0f,
+                                            targetValue = if (effectiveActive) 1f else 0f,
                                             animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                                             label = "tab_alpha_$index",
                                         )
                                         val animOffsetPx by animateFloatAsState(
                                             targetValue = when {
-                                                isActive -> 0f
+                                                effectiveActive -> 0f
                                                 index < selectedTabIndex -> -slidePx
                                                 else -> slidePx
                                             },
@@ -557,6 +689,7 @@ class MainActivity : ComponentActivity() {
                                                     onShareTrackToChat = shareTrackToChat,
                                                     pendingPostTrack = pendingPostTrack,
                                                     onConsumePendingPostTrack = { pendingPostTrack = null },
+                                                    externalRefreshTrigger = feedExternalRefreshTrigger,
                                                 )
                                                 1 -> SocialHubScreen(
                                                     socialRepository = socialRepository,
@@ -625,6 +758,20 @@ class MainActivity : ComponentActivity() {
                                                     onOpenAdminConsole = {
                                                         navController.navigate("admin")
                                                     },
+                                                    detectedUpdateInfo = detectedUpdateInfo,
+                                                    onUpdateDetected = { fresh ->
+                                                        detectedUpdateInfo = fresh
+                                                        scope.launch {
+                                                            userPrefs.recordUpdateCheck(System.currentTimeMillis())
+                                                            userPrefs.setCachedUpdateJson(
+                                                                if (fresh.hasUpdate) updateJson.encodeToString(fresh) else null,
+                                                            )
+                                                        }
+                                                    },
+                                                    updateInstallerState = installerState,
+                                                    onInstallUpdate = { info -> appUpdateInstaller.startUpdate(info) },
+                                                    onCancelUpdate = { appUpdateInstaller.cancelOrDismiss() },
+                                                    onOpenInstallPermissionSettings = { appUpdateInstaller.openInstallPermissionSettings() },
                                                 )
                                             }
                                         }
@@ -706,28 +853,247 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    if (showBottomBar) {
+                    AnimatedVisibility(
+                        visible = showBottomBar,
+                        enter = fadeIn(tween(180)) + slideInVertically(tween(200, easing = FastOutSlowInEasing)) { it / 2 },
+                        exit = fadeOut(tween(140)) + slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 2 },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    ) {
                         UndertoneFloatingPillDock(
                             tabs = tabs,
                             activeIndex = activeTabIndex,
                             incomingRequestCount = incomingRequestCount,
                             unreadChatCount = unreadChatCount,
                             onSelectTab = { index -> navigateToMain(index) },
-                            modifier = Modifier.align(Alignment.BottomCenter),
                         )
                     }
 
-                    pendingUpdatePrompt?.let { (info, meta) ->
+                    if (installerState !is InAppUpdateState.Idle) {
+                        val state = installerState
+                        val dockPadding = if (showBottomBar) 82.dp else 14.dp
+                        when (state) {
+                            is InAppUpdateState.Downloading -> {
+                                Surface(
+                                    color = UndertoneSurfaceHigh,
+                                    shape = RoundedCornerShape(UndertoneRadius.Card),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                                    shadowElevation = 10.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .navigationBarsPadding()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = dockPadding)
+                                        .fillMaxWidth()
+                                        .zIndex(22f),
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = "Downloading Unda v${state.version}...",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = UndertoneTextPrimary,
+                                                    fontWeight = FontWeight.Medium,
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                                    .clickable { appUpdateInstaller.cancelOrDismiss() }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            ) {
+                                                Text(
+                                                    text = "Cancel",
+                                                    style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                                .background(UndertoneBg),
+                                        ) {
+                                            val frac = (state.progress ?: 0.25f).coerceIn(0f, 1f)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(frac)
+                                                    .fillMaxHeight()
+                                                    .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                                    .background(UndertonePrimary),
+                                            )
+                                        }
+                                        val downMb = String.format(Locale.US, "%.1f", state.downloadedBytes / 1_048_576.0)
+                                        val metaText = if (state.totalBytes > 0L) {
+                                            val totalMb = String.format(Locale.US, "%.1f", state.totalBytes / 1_048_576.0)
+                                            val pct = ((state.progress ?: 0f) * 100f).roundToInt()
+                                            "$downMb / $totalMb MB · $pct%"
+                                        } else {
+                                            "$downMb MB downloaded"
+                                        }
+                                        Text(
+                                            text = metaText,
+                                            style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertonePrimary),
+                                        )
+                                    }
+                                }
+                            }
+                            is InAppUpdateState.Verifying -> {
+                                Surface(
+                                    color = UndertoneSurfaceHigh,
+                                    shape = RoundedCornerShape(UndertoneRadius.Card),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                                    shadowElevation = 10.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .navigationBarsPadding()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = dockPadding)
+                                        .fillMaxWidth()
+                                        .zIndex(22f),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    ) {
+                                        androidx.compose.material3.CircularProgressIndicator(
+                                            color = UndertonePrimary,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Verifying SHA-256 & package...",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = UndertoneTextPrimary,
+                                                    fontWeight = FontWeight.Medium,
+                                                ),
+                                            )
+                                            Text(
+                                                text = "v${state.version}",
+                                                style = UndertoneMonoStyle.copy(fontSize = 9.sp, color = UndertoneTextTertiary),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            is InAppUpdateState.NeedsInstallPermission -> {
+                                UndertoneModal(
+                                    onDismissRequest = { appUpdateInstaller.cancelOrDismiss() },
+                                    eyebrow = "ONE-TIME PERMISSION",
+                                    title = "Allow Unda to install updates",
+                                    confirmLabel = "Allow",
+                                    dismissLabel = "Cancel",
+                                    onConfirm = { appUpdateInstaller.openInstallPermissionSettings() },
+                                ) {
+                                    Text(
+                                        text = "Grant permission once so updates install directly without browser downloads or leftover APK files.",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                    )
+                                }
+                            }
+                            is InAppUpdateState.Installing,
+                            is InAppUpdateState.AwaitingUserConfirmation,
+                            -> {
+                                val ver = if (state is InAppUpdateState.Installing) state.version else (state as InAppUpdateState.AwaitingUserConfirmation).version
+                                Surface(
+                                    color = UndertoneSurfaceHigh,
+                                    shape = RoundedCornerShape(UndertoneRadius.Card),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                                    shadowElevation = 10.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .navigationBarsPadding()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = dockPadding)
+                                        .fillMaxWidth()
+                                        .zIndex(22f),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    ) {
+                                        androidx.compose.material3.CircularProgressIndicator(
+                                            color = UndertonePrimary,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Installing Unda v$ver...",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = UndertoneTextPrimary,
+                                                    fontWeight = FontWeight.Medium,
+                                                ),
+                                            )
+                                            Text(
+                                                text = "Confirm the Android system prompt to finish.",
+                                                style = UndertoneMonoStyle.copy(fontSize = 9.sp, color = UndertoneTextSecondary),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            is InAppUpdateState.Failed -> {
+                                UndertoneModal(
+                                    onDismissRequest = { appUpdateInstaller.cancelOrDismiss() },
+                                    eyebrow = "UPDATE ERROR",
+                                    title = "Could not install v${state.version}",
+                                    confirmLabel = "Retry",
+                                    dismissLabel = "Close",
+                                    onConfirm = {
+                                        val info = detectedUpdateInfo
+                                        if (info != null) {
+                                            appUpdateInstaller.startUpdate(info)
+                                        } else {
+                                            appUpdateInstaller.cancelOrDismiss()
+                                        }
+                                    },
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(
+                                            text = state.message,
+                                            style = MaterialTheme.typography.bodySmall.copy(color = UndertoneTextSecondary),
+                                        )
+                                        state.fallbackUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                                    .background(UndertoneSurface)
+                                                    .clickable {
+                                                        runCatching {
+                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            ) {
+                                                Text(
+                                                    text = "Open on GitHub",
+                                                    style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertonePrimary),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            InAppUpdateState.Idle -> Unit
+                        }
+                    } else pendingUpdatePrompt?.let { (info, meta) ->
                         val (importance, isForced) = meta
                         val latestLabel = info.latestVersion?.removePrefix("v")?.takeIf { it.isNotBlank() } ?: "new"
-                        val downloadUrl = info.apkDownloadUrl?.takeIf { it.isNotBlank() }
-                            ?: info.releaseUrl?.takeIf { it.isNotBlank() }
-                            ?: "https://github.com/VICHiNG16/unda/releases/latest"
                         val openUpdate: () -> Unit = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
-                            }
                             if (!isForced) pendingUpdatePrompt = null
+                            appUpdateInstaller.startUpdate(info)
                         }
                         val snoozeLater: () -> Unit = {
                             pendingUpdatePrompt = null
@@ -950,6 +1316,9 @@ class MainActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra(UndaBackgroundService.EXTRA_OPEN_FRIENDS_REQUESTS, false)) {
             pendingOpenFriendsRequests.value = true
+        }
+        if (intent.getBooleanExtra(UndaBackgroundService.EXTRA_OPEN_IN_APP_UPDATE, false)) {
+            pendingStartInAppUpdate.value = true
         }
         extractSharedUsername(intent)?.let { username ->
             pendingSharedUsernameFlow.value = username

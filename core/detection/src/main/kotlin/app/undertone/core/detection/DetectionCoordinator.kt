@@ -1,7 +1,9 @@
 package app.undertone.core.detection
 
+import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.os.SystemClock
 import app.undertone.core.domain.DetectionStateMachine
 import app.undertone.core.domain.PackageClassifier
@@ -30,10 +32,20 @@ import kotlinx.serialization.json.Json
 class DetectionCoordinator(
     private val outboxRepository: OutboxRepository,
     ownPackageName: String,
+    context: Context? = null,
 ) {
     private val thread = HandlerThread("undertone-detection-engine").apply { start() }
     private val handler = Handler(thread.looper)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val debounceWakeLock: PowerManager.WakeLock? by lazy {
+        context?.applicationContext?.let { appCtx ->
+            runCatching {
+                appCtx.getSystemService(PowerManager::class.java)
+                    ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "unda:detection_debounce")
+                    ?.apply { setReferenceCounted(false) }
+            }.getOrNull()
+        }
+    }
 
     private val classifier = PackageClassifier()
     private val stateMachine = DetectionStateMachine(classifier)
@@ -152,6 +164,15 @@ class DetectionCoordinator(
         }
     }
 
+    fun tickNow() {
+        handler.post {
+            val now = SystemClock.elapsedRealtime()
+            val result = stateMachine.onTick(now)
+            handleResult(result, now)
+            scheduleNextWake()
+        }
+    }
+
     fun exportAnonymizedFixtureJson(): String {
         val stepsCopy = synchronized(recentCapturedSteps) {
             recentCapturedSteps.toList()
@@ -211,14 +232,23 @@ class DetectionCoordinator(
         cancelWake()
         val wakeAt = stateMachine.nextWakeElapsedMs() ?: return
         val delay = (wakeAt - SystemClock.elapsedRealtime()).coerceAtLeast(50L)
+        if (delay <= SHORT_WAKE_LOCK_THRESHOLD_MS) {
+            runCatching {
+                debounceWakeLock?.acquire(delay + 1_500L)
+            }
+        }
         handler.postDelayed(tickRunnable, delay)
     }
 
     private fun cancelWake() {
         handler.removeCallbacks(tickRunnable)
+        runCatching {
+            if (debounceWakeLock?.isHeld == true) debounceWakeLock?.release()
+        }
     }
 
     companion object {
+        private const val SHORT_WAKE_LOCK_THRESHOLD_MS = 5_000L
         private val FixtureJson = Json {
             prettyPrint = true
             encodeDefaults = false

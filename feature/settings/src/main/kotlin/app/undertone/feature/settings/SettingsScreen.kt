@@ -77,6 +77,7 @@ import app.undertone.core.domain.repository.AuthRepository
 import app.undertone.core.domain.repository.SettingsRepository
 import app.undertone.core.domain.repository.SocialRepository
 import app.undertone.core.model.AppUpdateInfo
+import app.undertone.core.model.InAppUpdateState
 import app.undertone.core.model.ScrobbleMode
 import app.undertone.core.model.StreamingPlatform
 import app.undertone.core.model.UserFeedbackItem
@@ -120,6 +121,12 @@ fun SettingsScreen(
     onRequestNotificationPermission: (() -> Unit)? = null,
     onBackgroundSyncToggled: ((Boolean) -> Unit)? = null,
     onOpenAdminConsole: (() -> Unit)? = null,
+    detectedUpdateInfo: AppUpdateInfo? = null,
+    onUpdateDetected: (AppUpdateInfo) -> Unit = {},
+    updateInstallerState: InAppUpdateState = InAppUpdateState.Idle,
+    onInstallUpdate: ((AppUpdateInfo) -> Unit)? = null,
+    onCancelUpdate: (() -> Unit)? = null,
+    onOpenInstallPermissionSettings: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val windowInfo = LocalWindowInfo.current
@@ -178,7 +185,12 @@ fun SettingsScreen(
     var myFeedbackExpanded by remember { mutableStateOf(false) }
     var myFeedbackItems by remember { mutableStateOf<List<UserFeedbackItem>>(emptyList()) }
     var isLoadingMyFeedback by remember { mutableStateOf(false) }
-    var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(detectedUpdateInfo) }
+    LaunchedEffect(detectedUpdateInfo) {
+        if (detectedUpdateInfo != null) {
+            updateInfo = detectedUpdateInfo
+        }
+    }
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var updateError by remember { mutableStateOf<String?>(null) }
     var releaseNotesExpanded by remember { mutableStateOf(false) }
@@ -1080,23 +1092,102 @@ fun SettingsScreen(
                                 )
                             }
 
+                            when (val st = updateInstallerState) {
+                                is InAppUpdateState.Downloading -> {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = "Downloading v${st.version}...",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = UndertoneTextPrimary,
+                                                    fontWeight = FontWeight.Medium,
+                                                ),
+                                            )
+                                            Text(
+                                                text = if (st.totalBytes > 0L) {
+                                                    "${((st.progress ?: 0f) * 100).toInt()}%"
+                                                } else {
+                                                    "${String.format(Locale.US, "%.1f", st.downloadedBytes / 1_048_576.0)} MB"
+                                                },
+                                                style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertonePrimary),
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                                .background(UndertoneBg),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth((st.progress ?: 0.25f).coerceIn(0f, 1f))
+                                                    .height(4.dp)
+                                                    .clip(RoundedCornerShape(UndertoneRadius.Pill))
+                                                    .background(UndertonePrimary),
+                                            )
+                                        }
+                                    }
+                                }
+                                is InAppUpdateState.Verifying -> {
+                                    Text(
+                                        text = "Verifying SHA-256 & package...",
+                                        style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertonePrimary),
+                                    )
+                                }
+                                is InAppUpdateState.NeedsInstallPermission -> {
+                                    Text(
+                                        text = "Permission required to install updates in-app.",
+                                        style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneWarning),
+                                    )
+                                }
+                                is InAppUpdateState.Installing,
+                                is InAppUpdateState.AwaitingUserConfirmation,
+                                -> {
+                                    Text(
+                                        text = "Confirm the Android installer prompt to finish.",
+                                        style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertonePrimary),
+                                    )
+                                }
+                                is InAppUpdateState.Failed -> {
+                                    Text(
+                                        text = st.message,
+                                        style = UndertoneMonoStyle.copy(fontSize = 10.sp, color = UndertoneError),
+                                    )
+                                }
+                                InAppUpdateState.Idle -> Unit
+                            }
+
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
+                                val installerActive = updateInstallerState is InAppUpdateState.Downloading ||
+                                    updateInstallerState is InAppUpdateState.Verifying ||
+                                    updateInstallerState is InAppUpdateState.Installing ||
+                                    updateInstallerState is InAppUpdateState.AwaitingUserConfirmation
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(CircleShape)
                                         .background(UndertoneSurfaceHigh)
-                                        .clickable(enabled = !isCheckingUpdates) {
+                                        .clickable(enabled = !isCheckingUpdates && !installerActive) {
+                                            if (updateInstallerState is InAppUpdateState.Downloading && onCancelUpdate != null) {
+                                                onCancelUpdate()
+                                                return@clickable
+                                            }
                                             scope.launch {
                                                 isCheckingUpdates = true
                                                 updateError = null
                                                 socialRepository.checkForAppUpdates(currentVersionName)
                                                     .onSuccess {
                                                         updateInfo = it
+                                                        onUpdateDetected(it)
                                                         if (it.hasUpdate) releaseNotesExpanded = true
                                                     }
                                                     .onFailure {
@@ -1119,30 +1210,76 @@ fun SettingsScreen(
 
                                 val downloadUrl = info?.apkDownloadUrl?.takeIf { it.isNotBlank() }
                                     ?: info?.releaseUrl?.takeIf { it.isNotBlank() }
-                                if (info?.hasUpdate == true && downloadUrl != null) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(CircleShape)
-                                            .background(UndertonePrimary)
-                                            .clickable {
-                                                runCatching {
-                                                    context.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)),
-                                                    )
+                                when {
+                                    updateInstallerState is InAppUpdateState.Downloading && onCancelUpdate != null -> {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(CircleShape)
+                                                .background(UndertoneSurfaceHigh)
+                                                .clickable(onClick = onCancelUpdate)
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        ) {
+                                            Text(
+                                                text = "Cancel",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = UndertoneTextSecondary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                    updateInstallerState is InAppUpdateState.NeedsInstallPermission && onOpenInstallPermissionSettings != null -> {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(CircleShape)
+                                                .background(UndertonePrimary)
+                                                .clickable(onClick = onOpenInstallPermissionSettings)
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        ) {
+                                            Text(
+                                                text = "Allow",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = UndertoneOnPrimary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                    info?.hasUpdate == true && downloadUrl != null && !installerActive -> {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(CircleShape)
+                                                .background(UndertonePrimary)
+                                                .clickable {
+                                                    if (onInstallUpdate != null) {
+                                                        onInstallUpdate(info)
+                                                    } else {
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)),
+                                                            )
+                                                        }
+                                                    }
                                                 }
-                                            }
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    ) {
-                                        Text(
-                                            text = "Download APK",
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                color = UndertoneOnPrimary,
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            maxLines = 1,
-                                        )
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        ) {
+                                            Text(
+                                                text = if (onInstallUpdate != null) "Update in app" else "Download APK",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = UndertoneOnPrimary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
                             }

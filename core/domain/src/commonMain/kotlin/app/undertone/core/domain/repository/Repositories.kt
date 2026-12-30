@@ -52,6 +52,7 @@ interface AuthRepository {
 }
 
 interface FeedRepository {
+    suspend fun getCachedFeed(): List<app.undertone.core.model.FeedItem> = emptyList()
     suspend fun getFeed(): Result<FeedPage>
     suspend fun getFeedChanges(sinceEpochMs: Long): Result<FeedPage>
     suspend fun reportWrongMatch(

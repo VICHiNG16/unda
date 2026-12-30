@@ -37,6 +37,8 @@ class UserPreferencesDataSource(private val context: Context) {
         val UPDATE_LAST_CHECK_MS = longPreferencesKey("update_last_check_ms")
         val UPDATE_SNOOZED_VERSION = stringPreferencesKey("update_snoozed_version")
         val UPDATE_SNOOZE_UNTIL_MS = longPreferencesKey("update_snooze_until_ms")
+        val UPDATE_CACHED_JSON = stringPreferencesKey("update_cached_info_json")
+        val UPDATE_LAST_NOTIFIED_VER = stringPreferencesKey("update_last_notified_version")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val DEMO_MODE = booleanPreferencesKey("demo_mode_enabled")
     }
@@ -154,6 +156,35 @@ class UserPreferencesDataSource(private val context: Context) {
         context.undertoneDataStore.edit {
             it[Keys.UPDATE_SNOOZED_VERSION] = version
             it[Keys.UPDATE_SNOOZE_UNTIL_MS] = untilEpochMs
+        }
+    }
+
+    suspend fun getCachedUpdateJson(): String? =
+        context.undertoneDataStore.data.first()[Keys.UPDATE_CACHED_JSON]
+
+    suspend fun setCachedUpdateJson(rawJson: String?) {
+        context.undertoneDataStore.edit {
+            if (rawJson.isNullOrBlank()) {
+                it.remove(Keys.UPDATE_CACHED_JSON)
+            } else {
+                it[Keys.UPDATE_CACHED_JSON] = rawJson
+            }
+        }
+    }
+
+    suspend fun clearCachedUpdateState() {
+        context.undertoneDataStore.edit {
+            it.remove(Keys.UPDATE_CACHED_JSON)
+            it.remove(Keys.UPDATE_LAST_CHECK_MS)
+        }
+    }
+
+    suspend fun getLastNotifiedUpdateVersion(): String =
+        context.undertoneDataStore.data.first()[Keys.UPDATE_LAST_NOTIFIED_VER].orEmpty()
+
+    suspend fun setLastNotifiedUpdateVersion(version: String) {
+        context.undertoneDataStore.edit {
+            it[Keys.UPDATE_LAST_NOTIFIED_VER] = version
         }
     }
 

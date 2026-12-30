@@ -27,7 +27,9 @@ import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.realtime.Realtime
 import io.ktor.client.statement.HttpResponse
+import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -50,7 +52,7 @@ object SupabaseProvider {
         context: Context? = null,
         sessionManager: SessionManager? = null,
         codeVerifierCache: CodeVerifierCache? = null,
-        enableLifecycleCallbacks: Boolean = context != null,
+        enableLifecycleCallbacks: Boolean = false,
     ): SupabaseClientHolder {
         val result = runCatching {
             createClientOrNull(
@@ -70,7 +72,7 @@ object SupabaseProvider {
         context: Context? = null,
         sessionManager: SessionManager? = null,
         codeVerifierCache: CodeVerifierCache? = null,
-        enableLifecycleCallbacks: Boolean = context != null,
+        enableLifecycleCallbacks: Boolean = false,
     ): SupabaseClient? {
         if (!isConfigured) return null
         val sharedPrefsSettings = context?.let {
@@ -94,6 +96,9 @@ object SupabaseProvider {
             install(Auth) {
                 this.sessionManager = resolvedSessionManager
                 this.codeVerifierCache = resolvedCodeVerifierCache
+                this.alwaysAutoRefresh = true
+                this.autoLoadFromStorage = true
+                this.autoSaveToStorage = true
                 this.enableLifecycleCallbacks = enableLifecycleCallbacks
                 this.scheme = "unda"
                 this.host = "login-callback"
@@ -114,14 +119,47 @@ private data class PublishNowPlayingResponse(
 class SupabaseOutboxTransport(
     private val client: SupabaseClient?,
 ) : RemoteOutboxTransport {
+    private suspend fun ensureValidSession(sb: SupabaseClient): Boolean {
+        runCatching { sb.auth.awaitInitialization() }
+        val session = sb.auth.currentSessionOrNull() ?: return false
+        val expiresSoon = session.expiresAt <= Clock.System.now() + 45.seconds
+        if (expiresSoon && session.refreshToken.isNotBlank()) {
+            runCatching { sb.auth.refreshCurrentSession() }
+        }
+        return sb.auth.currentSessionOrNull() != null || sb.auth.currentUserOrNull() != null
+    }
+
+    private suspend fun executeWithAuthRetry(
+        sb: SupabaseClient,
+        block: suspend () -> RemoteSyncResult,
+    ): RemoteSyncResult {
+        return try {
+            block()
+        } catch (t: Throwable) {
+            val classified = classifyError(t)
+            val refreshToken = sb.auth.currentSessionOrNull()?.refreshToken
+            if (classified == RemoteSyncResult.AuthRequired && !refreshToken.isNullOrBlank()) {
+                val refreshed = runCatching { sb.auth.refreshCurrentSession() }.isSuccess
+                if (refreshed) {
+                    return try {
+                        block()
+                    } catch (retryErr: Throwable) {
+                        classifyError(retryErr)
+                    }
+                }
+            }
+            classified
+        }
+    }
+
     override suspend fun publishNowPlaying(
         entity: PendingNowPlayingEntity,
         deviceId: String,
     ): RemoteSyncResult {
         val sb = client ?: return RemoteSyncResult.Success() // Demo/offline mode
-        if (sb.auth.currentUserOrNull() == null) return RemoteSyncResult.AuthRequired
+        if (!ensureValidSession(sb)) return RemoteSyncResult.AuthRequired
 
-        return try {
+        return executeWithAuthRetry(sb) {
             val payload = buildJsonObject {
                 put("p_title", entity.title)
                 put("p_artist", entity.artist)
@@ -138,16 +176,14 @@ class SupabaseOutboxTransport(
                 .decodeList<PublishNowPlayingResponse>()
                 .firstOrNull()
             RemoteSyncResult.Success(needsResolution = result?.needsResolution == true)
-        } catch (t: Throwable) {
-            classifyError(t)
         }
     }
 
     override suspend fun reportListens(items: List<PendingListenEntity>): RemoteSyncResult {
         val sb = client ?: return RemoteSyncResult.Success()
-        if (sb.auth.currentUserOrNull() == null) return RemoteSyncResult.AuthRequired
+        if (!ensureValidSession(sb)) return RemoteSyncResult.AuthRequired
 
-        return try {
+        return executeWithAuthRetry(sb) {
             val arr = JsonArray(
                 items.map { item ->
                     buildJsonObject {
@@ -163,13 +199,12 @@ class SupabaseOutboxTransport(
             )
             sb.postgrest.rpc("report_listens", JsonObject(mapOf("p_items" to arr)))
             RemoteSyncResult.Success()
-        } catch (t: Throwable) {
-            classifyError(t)
         }
     }
 
     override suspend fun pokeResolveTrack(artist: String, title: String) {
         val sb = client ?: return
+        if (!ensureValidSession(sb)) return
         val rawKeyHex = RawKey.computeHex(artist, title)
         val body = buildJsonObject {
             put("raw_key_hex", rawKeyHex)
@@ -179,6 +214,7 @@ class SupabaseOutboxTransport(
 
     override suspend fun drainResolutionQueue() {
         val sb = client ?: return
+        if (!ensureValidSession(sb)) return
         val body = buildJsonObject { put("batch", 15) }
         sb.functions.invoke("resolve-track", body)
     }

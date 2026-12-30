@@ -76,8 +76,9 @@ val appModule = module {
     single<SettingsRepository> { SettingsRepositoryImpl(get(), get(), get<SupabaseClientHolder>().client) }
     single<SocialRepository> { SocialRepositoryImpl(get<SupabaseClientHolder>().client, get(), get()) }
 
-    single { DetectionCoordinator(outboxRepository = get(), ownPackageName = androidContext().packageName) }
+    single { DetectionCoordinator(outboxRepository = get(), ownPackageName = androidContext().packageName, context = androidContext()) }
     single { PreviewPlayer(androidContext()) }
+    single { AppUpdateInstaller(androidContext()) }
 }
 
 class UndertoneApp : Application() {
@@ -93,6 +94,9 @@ class UndertoneApp : Application() {
         // Keep DetectionCoordinator's package classifier, sharing/ghost gate & scrobble mode synchronized.
         val settings: SettingsRepository = koin.get()
         val coordinator: DetectionCoordinator = koin.get()
+        appScope.launch {
+            AppUpdateInstaller.cleanupUpdateCache(this@UndertoneApp, abandonStaleSessions = true)
+        }
         appScope.launch {
             combine(settings.privacySettings, settings.packageOverrides) { privacy, overrides ->
                 Triple(privacy, overrides.filterValues { it }.keys, overrides.filterValues { !it }.keys)

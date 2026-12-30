@@ -192,7 +192,7 @@ class OutboxRepositoryImpl(
             val pm = context.getSystemService(PowerManager::class.java)
             pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "unda:outbox_flush")?.apply {
                 setReferenceCounted(false)
-                acquire(4_000L)
+                acquire(12_000L)
             }
         }.getOrNull()
         return try {
@@ -624,6 +624,11 @@ class FeedRepositoryImpl(
     private val feedCacheDao: FeedCacheDao,
     private val prefs: UserPreferencesDataSource,
 ) : FeedRepository {
+    override suspend fun getCachedFeed(): List<FeedItem> = runCatching {
+        val now = System.currentTimeMillis()
+        feedCacheDao.getAll().map { FeedStatusCalculator.enrich(it.toFeedItem(), now) }
+    }.getOrDefault(emptyList())
+
     override suspend fun getFeed(): Result<FeedPage> = getFeedInternal(sinceEpochMs = null)
 
     override suspend fun getFeedChanges(sinceEpochMs: Long): Result<FeedPage> =
@@ -652,7 +657,12 @@ class FeedRepositoryImpl(
             ?: System.currentTimeMillis()
 
         val mapped = rows.map { dto -> dto.toFeedItem(serverNow) }
-        if (mapped.isNotEmpty()) {
+        if (sinceEpochMs == null) {
+            feedCacheDao.clearAll()
+            if (mapped.isNotEmpty()) {
+                feedCacheDao.upsertAll(mapped.map { it.toEntity() })
+            }
+        } else if (mapped.isNotEmpty()) {
             feedCacheDao.upsertAll(mapped.map { it.toEntity() })
         }
 
